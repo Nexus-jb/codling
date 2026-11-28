@@ -309,8 +309,7 @@ final class SourcesModel: ObservableObject {
     /// own packages from. Codling does not remove it: without it, apt
     /// cannot update or repair the jailbreak's packages.
     func isJailbreakSource(_ source: Source) -> Bool {
-        source.host == "procurs.us" || source.host.hasSuffix(".procurs.us")
-            || source.file.hasSuffix("/procursus.sources")
+        source.isJailbreakSource
     }
 
     /// Removes a source from whichever sources file lists it, through the
