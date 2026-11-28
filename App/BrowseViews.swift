@@ -157,6 +157,10 @@ private extension SourceDetailView {
         }
     }
 
+    var isJailbreakSource: Bool {
+        sources.rows.first { $0.id == sourceID }.map { sources.isJailbreakSource($0.source) } ?? false
+    }
+
     @ViewBuilder
     var securityCheck: some View {
         if let findings {
@@ -183,7 +187,9 @@ private extension SourceDetailView {
         }
         Divider()
             .padding(.vertical, 12)
-        Text("Compares this source with your other sources and installed packages: packages sold elsewhere and free here, packages that say they are cracks, and newer copies of the jailbreak's own packages. Codling cannot see inside packages.")
+        Text(isJailbreakSource
+             ? "This is the jailbreak's own source, so Codling looks here only for packages sold elsewhere and free here: its newer system packages are the jailbreak's own updates, and some of its tools recover Wi-Fi keys or passwords, so their descriptions speak of cracking. Codling cannot see inside packages."
+             : "Compares this source with your other sources and installed packages: packages sold elsewhere and free here, packages that say they are cracks, and newer copies of the jailbreak's own packages. Codling cannot see inside packages.")
             .font(.subheadline)
             .foregroundColor(.secondary)
             .fixedSize(horizontal: false, vertical: true)

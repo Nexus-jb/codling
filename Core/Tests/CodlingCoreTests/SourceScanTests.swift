@@ -48,6 +48,25 @@ final class SourceScanTests: XCTestCase {
         ])
     }
 
+    func testJailbreakSource() {
+        // RootHide's Procursus: a Wi-Fi key recovery tool and a newer dpkg
+        // than another source has are the jailbreak's own.
+        let packages = [
+            summary("procursus", "aircrack-ng", "1.7", name: "aircrack-ng",
+                    summary: "802.11 WEP and WPA-PSK keys cracking program"),
+            summary("procursus", "dpkg", "1.22.0"),
+            summary("procursus", "com.dev.paid", name: "Paid Tweak"),
+        ]
+        let others = [summary("other", "dpkg", "1.21.21"), summary("havoc", "com.dev.paid", tag: "cydia::commercial")]
+        var findings = SourceScan.scan(packages: packages, others: others, sourceTitles: ["havoc": "Havoc"],
+                                       installed: ["dpkg": "1.21.21"], essential: [], jailbreakSource: true)
+        XCTAssertEqual(findings.map(SourceScan.describe), ["Paid Tweak: sold on Havoc, free here"])
+        // The same packages on any other source.
+        findings = SourceScan.scan(packages: packages, others: others, sourceTitles: ["havoc": "Havoc"],
+                                   installed: ["dpkg": "1.21.21"], essential: [])
+        XCTAssertEqual(findings.map(\.package), ["aircrack-ng", "com.dev.paid", "dpkg"])
+    }
+
     func testSystemPackages() {
         let others = [summary("procursus", "dpkg", "1.21.21"), summary("procursus", "apt", "2.7.0")]
         // A newer dpkg than the jailbreak's source has.
