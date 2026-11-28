@@ -484,6 +484,8 @@ private struct PackageActions: View {
                             } else {
                                 action("UPDATE", .install(identifier))
                             }
+                        } else if reinstallable(installedVersion) {
+                            action("REINSTALL", .reinstall(identifier))
                         }
                         action("REMOVE", .remove(identifier), destructive: true)
                     }
@@ -515,6 +517,13 @@ private struct PackageActions: View {
         } message: {
             Text(problem ?? conversion.problem ?? "")
         }
+    }
+
+    /// Whether this source has the version installed for apt to put in
+    /// again as it is: not one to buy or convert first.
+    private func reinstallable(_ installedVersion: String?) -> Bool {
+        guard let installedVersion, let available, !isPaid, !converting else { return false }
+        return DebianVersion(available) == DebianVersion(installedVersion)
     }
 
     // MARK: Rootless packages on RootHide
@@ -776,6 +785,7 @@ private struct PackageActions: View {
         switch operation {
         case .install, .purchased, .file: return installed ? "Queued to upgrade" : "Queued to install"
         case .remove: return "Queued to remove"
+        case .reinstall: return "Queued to reinstall"
         case .restore: return "Queued to restore"
         }
     }

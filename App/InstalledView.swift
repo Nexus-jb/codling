@@ -244,8 +244,11 @@ private struct PackageDetailView: View {
     let package: InstalledPackage
     @EnvironmentObject private var queue: QueueModel
     @Environment(\.device) private var device
+    @EnvironmentObject private var sources: SourcesModel
     /// The package's pages in Settings.
     @State private var settingsPanes: [SettingsPane] = []
+    /// A source that has the version installed, for apt to put in again.
+    @State private var reinstallFrom: PackageSummary?
 
     /// The fields shown in the summary, in this order; the rest follow.
     private static let summaryFields = ["Version", "Section", "Author", "Maintainer", "Architecture", "Installed-Size"]
@@ -291,6 +294,22 @@ private struct PackageDetailView: View {
                         .padding(.vertical, 9)
                 }
 
+                if let reinstallFrom, queue.operation(for: package.identifier) == nil {
+                    Card(padding: 14) {
+                        ToolHeader(symbol: "arrow.clockwise", color: .blue, title: "Reinstall") {
+                            ToolNote(text: "Installs version \(package.version) again from "
+                                     + "\(sources.info(for: reinstallFrom.source)?.title ?? "its source"), "
+                                     + "putting back its files as the package has them.")
+                        }
+                        Button("Reinstall") {
+                            queue.add(.reinstall(package.identifier), name: package.name)
+                        }
+                        .buttonStyle(TintedButtonStyle())
+                        .padding(.top, 12)
+                    }
+                    .padding(.top, 8)
+                }
+
                 Card(padding: 14) {
                     let queued = queue.operation(for: package.identifier) != nil
                     ToolHeader(symbol: queued ? "tray.and.arrow.down" : "trash", color: queued ? .blue : .red,
@@ -325,6 +344,9 @@ private struct PackageDetailView: View {
         .task(id: package.version) {
             settingsPanes = await TweakSettings.panes(package: package.identifier, installed: package.version,
                                                       statusPath: device.dpkgStatusPath)
+            let offers = (try? await sources.store?.offers(of: package.identifier)) ?? []
+            reinstallFrom = Reinstall.offer(installed: package.version, offers: offers,
+                                            architecture: device.architecture)
         }
     }
 

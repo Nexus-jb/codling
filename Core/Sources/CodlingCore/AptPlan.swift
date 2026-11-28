@@ -3,10 +3,13 @@
 import Foundation
 
 /// A change the user asked for: install (or upgrade) a package, remove it,
-/// or put back a version Codling backed up before an earlier change.
+/// install its version again, or put back a version Codling backed up
+/// before an earlier change.
 public enum PackageOperation: Hashable {
     case install(String)
     case remove(String)
+    /// Installs the version installed again, from apt's sources.
+    case reinstall(String)
     case restore(String, version: String)
     /// Installs a purchased package from the download the helper checked
     /// with take-purchase.
@@ -18,17 +21,19 @@ public enum PackageOperation: Hashable {
 
     public var package: String {
         switch self {
-        case .install(let name), .remove(let name), .restore(let name, _), .purchased(let name, _), .file(let name, _):
+        case .install(let name), .remove(let name), .reinstall(let name), .restore(let name, _),
+             .purchased(let name, _), .file(let name, _):
             return name
         }
     }
 
-    /// The form the root helper takes: +name, -name, @name=version,
+    /// The form the root helper takes: +name, -name, =name, @name=version,
     /// $name=version or %TOKEN.
     public var helperArgument: String {
         switch self {
         case .install(let name): return "+" + name
         case .remove(let name): return "-" + name
+        case .reinstall(let name): return "=" + name
         case .restore(let name, let version): return "@" + name + "=" + version
         case .purchased(let name, let version): return "$" + name + "=" + version
         case .file(_, let token): return "%" + token
@@ -43,7 +48,7 @@ public enum PackageOperation: Hashable {
             guard Self.isValidVersion(version) else { return false }
         case .file(_, let token):
             guard Self.isValidFileToken(token) else { return false }
-        case .install, .remove:
+        case .install, .remove, .reinstall:
             break
         }
         return Self.isValidName(package)

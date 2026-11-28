@@ -27,8 +27,10 @@
 //   codling-helper simulate OPERATION...
 //                          runs apt-get install -s, which works out what a
 //                          change would do and changes nothing. An operation
-//                          is +package (install or upgrade) or -package
-//                          (remove).
+//                          is +package (install or upgrade), -package
+//                          (remove) or =package (install the version
+//                          installed again, from apt's sources), or one of
+//                          those add_operations describes.
 //   codling-helper apply [--trust-unsigned] [--allow-removals] OPERATION...
 //                          makes the change with apt-get install -y. Without
 //                          --trust-unsigned, packages from sources that are
@@ -752,13 +754,20 @@ static void stage_purchases(const char *root, int count, char **operations) {
     codling_remove_tree(uris);
 }
 
+// What add_operations asks of apt-get install besides the packages: to
+// allow a version older than the one installed, and to put in again the
+// version installed.
+enum { restore_downgrades = 1, restore_reinstalls = 2 };
+
 // Turns operations into apt-get install arguments: +name installs name,
-// -name removes it (name-), @name=version installs the backup's file, and
+// -name removes it (name-), =name installs the version installed again
+// from apt's sources, @name=version installs the backup's file, and
 // $name=version installs that version of a purchased package, which
 // stage_purchases put in apt's archive cache, and %TOKEN installs the file
-// take-file kept. The strings stay owned by argv or the buffer. Sets
-// *restores when any operation restores a backup or installs a file, either
-// of which may be older than the version installed.
+// take-file kept. The strings stay owned by argv or the buffer. Adds to
+// *restores restore_downgrades | restore_reinstalls when an operation
+// restores a backup or installs a file, either of which may be older than
+// the version installed or the same, and restore_reinstalls for =name.
 static size_t add_operations(const char *root, int count, char **operations, const char **arguments, size_t used,
                              char buffer[][backup_path_size], int *restores) {
     if (count < 1) {
@@ -786,7 +795,7 @@ static size_t add_operations(const char *root, int count, char **operations, con
                 usage_error("The backup's path is too long.");
             }
             arguments[used++] = buffer[i];
-            *restores = 1;
+            *restores |= restore_downgrades | restore_reinstalls;
             continue;
         }
         if (kind == '$') {
@@ -817,15 +826,18 @@ static size_t add_operations(const char *root, int count, char **operations, con
                 usage_error("The opened file's path is too long.");
             }
             arguments[used++] = buffer[i];
-            *restores = 1;
+            *restores |= restore_downgrades | restore_reinstalls;
             continue;
         }
-        if ((kind != '+' && kind != '-') || !valid_package(name)) {
-            usage_error("An operation is not +package, -package, @package=version, $package=version or %TOKEN "
-                        "with valid names.");
+        if ((kind != '+' && kind != '-' && kind != '=') || !valid_package(name)) {
+            usage_error("An operation is not +package, -package, =package, @package=version, $package=version "
+                        "or %TOKEN with valid names.");
         }
         if (kind == '+') {
             arguments[used++] = name;
+        } else if (kind == '=') {
+            arguments[used++] = name;
+            *restores |= restore_reinstalls;
         } else {
             snprintf(buffer[i], backup_path_size, "%s-", name);
             arguments[used++] = buffer[i];
@@ -861,8 +873,10 @@ static int simulate(int count, char **operations) {
     size_t reinstalls = used++;
     arguments[reinstalls] = "-q";
     used = add_operations(root, count, operations, arguments, used, buffer, &restores);
-    if (restores) {
+    if (restores & restore_downgrades) {
         arguments[downgrades] = "--allow-downgrades";
+    }
+    if (restores & restore_reinstalls) {
         arguments[reinstalls] = "--reinstall";
     }
     arguments[used] = NULL;
@@ -916,9 +930,11 @@ static int install(int count, char **words, int download_only) {
         arguments[used++] = "--no-remove";
     }
     used = add_operations(root, count - first, words + first, arguments, used, buffer, &restores);
-    if (restores) {
+    if (restores & restore_downgrades) {
         arguments[downgrades] = "--allow-downgrades";
-        // Without it, apt leaves a file of the version installed as it is.
+    }
+    if (restores & restore_reinstalls) {
+        // Without it, apt leaves the version installed as it is.
         arguments[reinstalls] = "--reinstall";
     }
     arguments[used] = NULL;
