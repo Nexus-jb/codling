@@ -284,6 +284,8 @@ private struct PackageDetailView: View {
                         TweakSettingsButtons(panes: settingsPanes)
                             .padding(.top, 12)
                     }
+                    actions
+                        .padding(.top, 14)
                 }
 
                 CardHeading(title: "Details", symbol: "info.circle")
@@ -294,45 +296,6 @@ private struct PackageDetailView: View {
                         .padding(.vertical, 9)
                 }
 
-                if let reinstallFrom, queue.operation(for: package.identifier) == nil {
-                    Card(padding: 14) {
-                        ToolHeader(symbol: "arrow.clockwise", color: .blue, title: "Reinstall") {
-                            ToolNote(text: "Installs version \(package.version) again from "
-                                     + "\(sources.info(for: reinstallFrom.source)?.title ?? "its source"), "
-                                     + "putting back its files as the package has them.")
-                        }
-                        Button("Reinstall") {
-                            queue.add(.reinstall(package.identifier), name: package.name)
-                        }
-                        .buttonStyle(TintedButtonStyle())
-                        .padding(.top, 12)
-                    }
-                    .padding(.top, 8)
-                }
-
-                Card(padding: 14) {
-                    let queued = queue.operation(for: package.identifier) != nil
-                    ToolHeader(symbol: queued ? "tray.and.arrow.down" : "trash", color: queued ? .blue : .red,
-                               title: queued ? "Queued" : "Remove") {
-                        ToolNote(text: queued
-                                 ? "Review it in the Queue tab."
-                                 : "Removing queues the change; the Queue tab shows everything apt would remove before anything happens.")
-                    }
-                    if queued {
-                        Button("Take Off Queue") {
-                            queue.remove(package.identifier)
-                        }
-                        .buttonStyle(TintedButtonStyle())
-                        .padding(.top, 12)
-                    } else {
-                        Button("Remove", role: .destructive) {
-                            queue.add(.remove(package.identifier), name: package.name)
-                        }
-                        .buttonStyle(TintedButtonStyle(color: .red))
-                        .padding(.top, 12)
-                    }
-                }
-                .padding(.top, 8)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -348,6 +311,69 @@ private struct PackageDetailView: View {
             reinstallFrom = Reinstall.offer(installed: package.version, offers: offers,
                                             architecture: device.architecture)
         }
+    }
+
+    /// Reinstall and Remove, as on a source's package page, or what is
+    /// queued for the package.
+    @ViewBuilder
+    private var actions: some View {
+        if let queued = queue.operation(for: package.identifier) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Label(Self.queuedText(queued), systemImage: "tray.and.arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.blue)
+                    Spacer()
+                    Button("Take Off Queue") {
+                        queue.remove(package.identifier)
+                    }
+                    .buttonStyle(TintedButtonStyle())
+                    .frame(maxWidth: 160)
+                }
+                Text("Review it in the Queue tab.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    if reinstallFrom != nil {
+                        Button("REINSTALL") {
+                            queue.add(.reinstall(package.identifier), name: package.name)
+                        }
+                        .buttonStyle(CapsuleButtonStyle(color: Palette.text))
+                        .accessibilityLabel("Reinstall")
+                    }
+                    Button("REMOVE") {
+                        queue.add(.remove(package.identifier), name: package.name)
+                    }
+                    .buttonStyle(CapsuleButtonStyle(color: .red))
+                    .accessibilityLabel("Remove")
+                }
+                Text(actionNote)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private static func queuedText(_ operation: PackageOperation) -> String {
+        switch operation {
+        case .remove: return "Queued to remove"
+        case .reinstall: return "Queued to reinstall"
+        case .restore: return "Queued to restore"
+        case .install, .purchased, .file: return "Queued to upgrade"
+        }
+    }
+
+    private var actionNote: String {
+        let waiting = "Both wait in the Queue until you confirm there."
+        guard let reinstallFrom else {
+            return "Removing waits in the Queue, which shows everything apt would remove before anything happens."
+        }
+        let source = sources.info(for: reinstallFrom.source)?.title ?? "its source"
+        return "Reinstall installs \(package.version) again from \(source). \(waiting)"
     }
 
     private struct Field: Identifiable {
