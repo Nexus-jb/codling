@@ -50,10 +50,15 @@ public enum SourceScan {
     /// installed versions by package, and essential the installed packages
     /// dpkg marks as essential. convertible is the architecture whose builds
     /// apt cannot install as they are (RootlessConversion): they never take
-    /// over the jailbreak's own packages in an upgrade.
+    /// over the jailbreak's own packages in an upgrade. jailbreakSource says
+    /// the source is the jailbreak's own (Source.isJailbreakSource): there
+    /// the check looks only for packages sold elsewhere, since its newer
+    /// system packages are the jailbreak's own updates, and its tools
+    /// include some that recover Wi-Fi keys or passwords and so call
+    /// themselves cracking programs, such as aircrack-ng.
     public static func scan(packages: [PackageSummary], others: [PackageSummary], sourceTitles: [String: String],
                             installed: [String: String], essential: Set<String>,
-                            convertible: String? = nil) -> [Finding] {
+                            convertible: String? = nil, jailbreakSource: Bool = false) -> [Finding] {
         let mine = newestByPackage(packages)
         var othersByPackage: [String: [PackageSummary]] = [:]
         for offer in others where !mine.isEmpty {
@@ -70,6 +75,10 @@ public enum SourceScan {
                 if !sellers.isEmpty {
                     findings.append(Finding(kind: .paidElsewhere(sellers: sellers.sorted()), package: package, name: name))
                 }
+            }
+
+            if jailbreakSource {
+                continue
             }
 
             let text = [summary.name, summary.summary, summary.package].compactMap { $0 }.joined(separator: "\n")

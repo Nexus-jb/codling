@@ -299,9 +299,10 @@ final class SourcesModel: ObservableObject {
         }
         let titles = Dictionary(rows.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         let convertible = RootlessConversion.convertibleArchitecture(on: environment.architecture)
+        let jailbreakSource = rows.first { $0.id == sourceID }?.source.isJailbreakSource ?? false
         return await Task.detached(priority: .userInitiated) {
             SourceScan.scan(packages: packages, others: others, sourceTitles: titles, installed: installed,
-                            essential: essential, convertible: convertible)
+                            essential: essential, convertible: convertible, jailbreakSource: jailbreakSource)
         }.value
     }
 
@@ -309,8 +310,7 @@ final class SourcesModel: ObservableObject {
     /// own packages from. Codling does not remove it: without it, apt
     /// cannot update or repair the jailbreak's packages.
     func isJailbreakSource(_ source: Source) -> Bool {
-        source.host == "procurs.us" || source.host.hasSuffix(".procurs.us")
-            || source.file.hasSuffix("/procursus.sources")
+        source.isJailbreakSource
     }
 
     /// Removes a source from whichever sources file lists it, through the

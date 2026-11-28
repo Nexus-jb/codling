@@ -65,8 +65,8 @@ works on real devices.
 
 Codling comes with three default sources, [Nexus](https://nexusjb.com),
 [Havoc](https://havoc.app) and [Chariz](https://chariz.com), and you can
-remove any of them. It keeps only the jailbreak's own source, as apt needs it
-to update and repair the jailbreak. Every source is treated the same way: no
+remove any of them. It keeps only the jailbreak's own sources, Procursus or
+RootHide's build of it, as apt needs them to update and repair the jailbreak. Every source is treated the same way: no
 hidden ads, no tracking and no paid placement. Purchases use the payment provider API
 that other package managers already support, so paid repositories work in
 Codling without extra setup.
