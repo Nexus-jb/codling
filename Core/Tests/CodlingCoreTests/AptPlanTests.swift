@@ -95,6 +95,9 @@ final class AptPlanTests: XCTestCase {
     func testOperations() {
         XCTAssertEqual(PackageOperation.install("jq").helperArgument, "+jq")
         XCTAssertEqual(PackageOperation.remove("com.example.tweak").helperArgument, "-com.example.tweak")
+        XCTAssertTrue(PackageOperation.remove("com.example.tweak").isRemoval)
+        XCTAssertFalse(PackageOperation.install("jq").isRemoval)
+        XCTAssertFalse(PackageOperation.reinstall("jq").isRemoval)
         for name in ["jq", "com.example.tweak", "libstdc++", "Aemulo2", "a-b.c"] {
             XCTAssertTrue(PackageOperation.isValidName(name), name)
         }

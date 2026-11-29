@@ -158,8 +158,8 @@ final class QueueModel: ObservableObject {
             phase = .editing
         }
         // apt's lists are brought up to date while the user goes on, so that
-        // the review does not wait for them.
-        if !lists.isFresh(now: Date(), sources: sourceAddresses) {
+        // the review does not wait for them. A removal needs no lists.
+        if !operation.isRemoval && !lists.isFresh(now: Date(), sources: sourceAddresses) {
             listsUpdateDue = true
             updateListsInBackground()
         }
@@ -289,18 +289,22 @@ final class QueueModel: ObservableObject {
 
     /// Downloads the packages the user bought, then asks apt what the queue
     /// would do. apt's lists are updated first only when they are not fresh,
-    /// or when apt does not know a package the queue names.
+    /// or when apt does not know a package the queue names. A queue that only
+    /// removes packages needs no lists: its review does not wait for them,
+    /// and an update under way meanwhile finishes before the change is made,
+    /// as apt-get holds apt's lock.
     func review() async {
         let queued = items
         guard !queued.isEmpty else { return }
         reviewed = []
         defer { updateListsInBackground() }
-        if let running = listsUpdate {
+        let onlyRemovals = queued.allSatisfy(\.operation.isRemoval)
+        if let running = listsUpdate, !onlyRemovals {
             phase = .preparing("Updating apt's package lists")
             await running.value
         }
         var updated = false
-        if !lists.isFresh(now: Date(), sources: sourceAddresses) {
+        if !onlyRemovals && !lists.isFresh(now: Date(), sources: sourceAddresses) {
             phase = .preparing("Updating apt's package lists")
             if let failure = await updateListsNow() {
                 phase = .blocked([], output: failure.message)

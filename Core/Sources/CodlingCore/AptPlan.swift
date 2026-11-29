@@ -29,6 +29,15 @@ public enum PackageOperation: Hashable {
 
     /// The form the root helper takes: +name, -name, =name, @name=version,
     /// $name=version or %TOKEN.
+    /// Whether apt only removes a package for it: apt works that out from
+    /// what is installed, without its lists of what sources offer.
+    public var isRemoval: Bool {
+        if case .remove = self {
+            return true
+        }
+        return false
+    }
+
     public var helperArgument: String {
         switch self {
         case .install(let name): return "+" + name
