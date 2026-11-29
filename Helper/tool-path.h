@@ -27,6 +27,13 @@ static inline bool codling_is_roothide_root(const char *root) {
     return last && strncmp(last + 1, ".jbroot-", 8) == 0 && last[9] != '\0';
 }
 
+// The real directory that the file paths dpkg lists are under: RootHide's dpkg
+// lists the files inside the hidden root as its programs see them, from /, so
+// they are under root; rootless dpkg lists real paths, under "".
+static inline const char *codling_listed_files_root(const char *root) {
+    return codling_is_roothide_root(root) ? root : "";
+}
+
 // Writes to out the path that the programs of the jailbreak rooted at root see
 // for the real path path. A NULL root changes nothing. Returns 0, or -1 when
 // the result does not fit.

@@ -14,7 +14,8 @@ struct codling_repack_paths {
     // dpkg's database: the directory holding status and info/.
     const char *admin;
     // Prepended to every path dpkg lists, to read the package's files: "" on
-    // the device, where the lists hold real paths; a test root on Linux.
+    // rootless, where the lists hold real paths; the hidden root on RootHide
+    // (codling_listed_files_root); a test root on Linux.
     const char *files;
     // An empty directory the package is staged in; it is removed afterwards.
     const char *staging;

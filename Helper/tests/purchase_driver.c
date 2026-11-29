@@ -211,6 +211,8 @@ int main(int argc, char **argv) {
     expect(!codling_is_roothide_root("/var/jb"), "nor is /var/jb");
     expect(!codling_is_roothide_root("/private/var/containers/Bundle/Application/.jbroot-"), "a bare prefix is not");
     expect(!codling_is_roothide_root(NULL), "no root is not");
+    expect_string(codling_listed_files_root(hidden), hidden, "RootHide's dpkg lists files under the hidden root");
+    expect_string(codling_listed_files_root(preboot), "", "rootless dpkg lists real paths");
     expect(codling_tool_path(preboot, "/private/preboot/ABCDEF/jb-XYZ/procursus/var/lib/x.deb", seen, sizeof seen) == 0,
            "a rootless path converts");
     expect_string(seen, "/private/preboot/ABCDEF/jb-XYZ/procursus/var/lib/x.deb", "rootless paths stay real");
