@@ -28,6 +28,9 @@ enum RootHelper {
             case .missing:
                 return "The helper is missing from Codling.app. Reinstall Codling."
             case .couldNotStart(let reason):
+                if SelfUpdate.installedWhileOpen {
+                    return "Codling was installed again while it was open, and this copy cannot start its helper (\(reason)). \(SelfUpdate.advice)"
+                }
                 return "The helper could not start: \(reason)."
             case .timedOut:
                 return "The helper did not answer in time."

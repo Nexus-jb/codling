@@ -38,6 +38,7 @@ struct CodlingApp: App {
     @State private var launched: Bool
 
     init() {
+        SelfUpdate.noteLaunch()
         let environment = RuntimeEnvironment.current()
         self.environment = environment
         MediaLoader.shared = MediaLoader(environment: environment)

@@ -842,6 +842,13 @@ struct QueueView: View {
                     .padding(.top, 12)
                 }
                 if succeeded {
+                    if SelfUpdate.installedWhileOpen {
+                        Card(padding: 14) {
+                            ToolHeader(symbol: "arrow.clockwise.circle", color: .blue, title: "Codling Was Installed Again") {
+                                ToolNote(text: "This copy of Codling is still the one that was open, and it may not be able to make the next change. \(SelfUpdate.advice)")
+                            }
+                        }
+                    }
                     if queue.needsRespring {
                         Card(padding: 14) {
                             ToolHeader(symbol: "arrow.triangle.2.circlepath", color: .orange, title: "Restart SpringBoard") {
