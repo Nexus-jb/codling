@@ -836,6 +836,9 @@ struct QueueView: View {
                         Card(padding: 14) {
                             ToolHeader(symbol: "arrow.triangle.2.circlepath", color: .orange, title: "Restart SpringBoard") {
                                 ToolNote(text: "Tweaks that were installed, upgraded or removed take effect after SpringBoard restarts.")
+                                if environment.tweakInjectionOff {
+                                    TweakInjectionOffNote()
+                                }
                             }
                             Button(queue.restarting ? "Restarting SpringBoard" : "Restart SpringBoard") {
                                 Task { await queue.restartSpringBoard() }
