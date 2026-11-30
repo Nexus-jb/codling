@@ -13,6 +13,11 @@ struct ChangeRecord: Codable, Identifiable, Equatable {
     let after: [String: String]
     /// Package name to the version the helper backed up before the change.
     let backups: [String: String]
+    /// The names of the packages the change touched, as lists showed them,
+    /// so that undoing it names a package no list knows any more, such as
+    /// one converted for RootHide. Records from before Codling kept them
+    /// have none.
+    var names: [String: String]? = nil
 }
 
 /// The changes Codling made, newest last, in Application Support.
@@ -216,8 +221,10 @@ final class QueueModel: ObservableObject {
 
     /// Queues what takes the device back to before the last change, and
     /// reviews it.
-    func undoLastChange(names: [String: String]) async {
+    func undoLastChange(names known: [String: String]) async {
         guard let record = lastChange else { return }
+        // What the lists know now, then what they showed at the change.
+        let names = known.merging(record.names ?? [:]) { current, _ in current }
         let plan = UndoPlanner.plan(before: record.before, after: record.after, backups: record.backups)
         undoNotes = plan.missing.isEmpty ? [] : [
             "These packages cannot be put back as they were, because no backup of them was made: "
@@ -529,7 +536,10 @@ final class QueueModel: ObservableObject {
         // take back what it did.
         if after != before {
             let title = undoing.map(Self.undoTitle) ?? Self.title(plan, names: names)
-            history.append(ChangeRecord(id: UUID(), date: Date(), title: title, before: before, after: after, backups: backups))
+            let touched = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
+            let touchedNames = names.filter { touched.contains($0.key) && $0.value != $0.key }
+            history.append(ChangeRecord(id: UUID(), date: Date(), title: title, before: before, after: after,
+                                        backups: backups, names: touchedNames.isEmpty ? nil : touchedNames))
             history = Array(history.suffix(ChangeHistory.limit))
             ChangeHistory.save(history)
         }
