@@ -239,11 +239,17 @@ public struct BurrowState: Decodable, Equatable {
     /// What Safe Mode turned off that is still off and still installed,
     /// newest first. A tweak removed since is left out: there is nothing to
     /// turn back on. Its setting stays, so if it comes back it shows here
-    /// again, still off where it crashed.
+    /// again, still off where it crashed. A tweak turned off in the same
+    /// process more than once, turned back on in between, shows once, with
+    /// the latest crash: the earlier events are about the same setting.
     public var turnedOffBySafeMode: [Event] {
         let installed = Set(tweaks.map(\.name))
+        var seen = Set<String>()
         return safeModeEvents.filter { event in
-            isStillOff(event) && (event.tweak == Self.everyTweak || installed.contains(event.tweak))
+            guard isStillOff(event) && (event.tweak == Self.everyTweak || installed.contains(event.tweak)) else {
+                return false
+            }
+            return seen.insert(event.tweak + "\u{0}" + event.process).inserted
         }
     }
 
