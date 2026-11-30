@@ -1016,7 +1016,7 @@ static int backup(int count, char **names) {
         }
     }
     struct codling_repack_paths paths = {
-        .admin = admin, .files = "", .staging = staging, .output = directory,
+        .admin = admin, .files = codling_listed_files_root(root), .staging = staging, .output = directory,
         .dpkg_deb = dpkg_deb, .path_variable = search, .tool_root = root,
     };
     fputs("{\"backups\":[", stdout);

@@ -831,17 +831,19 @@ struct QueueView: View {
                     .buttonStyle(TintedButtonStyle())
                     .padding(.top, 12)
                 }
-                if succeeded && queue.needsRespring {
-                    Card(padding: 14) {
-                        ToolHeader(symbol: "arrow.triangle.2.circlepath", color: .orange, title: "Restart SpringBoard") {
-                            ToolNote(text: "Tweaks that were installed, upgraded or removed take effect after SpringBoard restarts.")
+                if succeeded {
+                    if queue.needsRespring {
+                        Card(padding: 14) {
+                            ToolHeader(symbol: "arrow.triangle.2.circlepath", color: .orange, title: "Restart SpringBoard") {
+                                ToolNote(text: "Tweaks that were installed, upgraded or removed take effect after SpringBoard restarts.")
+                            }
+                            Button(queue.restarting ? "Restarting SpringBoard" : "Restart SpringBoard") {
+                                Task { await queue.restartSpringBoard() }
+                            }
+                            .buttonStyle(TintedButtonStyle(color: .orange))
+                            .disabled(queue.restarting)
+                            .padding(.top, 12)
                         }
-                        Button(queue.restarting ? "Restarting SpringBoard" : "Restart SpringBoard") {
-                            Task { await queue.restartSpringBoard() }
-                        }
-                        .buttonStyle(TintedButtonStyle(color: .orange))
-                        .disabled(queue.restarting)
-                        .padding(.top, 12)
                     }
                     PlanSummary(plan: plan, names: names, fromFiles: queue.fromFiles)
                 }
