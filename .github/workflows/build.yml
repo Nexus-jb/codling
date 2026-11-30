@@ -69,8 +69,18 @@ jobs:
         run: |
           base=$(plutil -extract CFBundleShortVersionString raw build/Release-iphoneos/Codling.app/Info.plist)
           if [ "$REF_TYPE" = tag ]; then
-            version="${REF_NAME#v}"
-            if [ "$version" != "$base" ]; then
+            # v0.1.0 is the release; v0.1.0-rc.1 a release candidate, whose
+            # package version 0.1.0~rc.1 sorts after the development builds
+            # (0.1.0~dev.N) and before the release. Git does not allow ~ in
+            # a tag's name.
+            tag="${REF_NAME#v}"
+            release="${tag%%-*}"
+            if [ "$release" != "$tag" ]; then
+              version="$release~${tag#*-}"
+            else
+              version="$tag"
+            fi
+            if [ "$release" != "$base" ]; then
               echo "Tag $REF_NAME does not match the app version $base" >&2
               exit 1
             fi
@@ -175,3 +185,41 @@ jobs:
             --title "Development build $VERSION" --notes "$notes" \
             codling-rootless.deb codling-roothide.deb com.nexusjb.codling_*.deb SHA256SUMS \
             test/com.nexusjb.codling-test-*.deb test-SHA256SUMS
+
+  # A tag is published as a release of its own, with the packages. A release
+  # candidate (a tag such as v0.1.0-rc.1) is a prerelease for testing on a
+  # device, not announced anywhere.
+  publish-release:
+    name: Publish the release
+    if: github.ref_type == 'tag'
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: codling-${{ needs.packages.outputs.version }}
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.packages.outputs.version }}
+        run: |
+          cd dist
+          case "$VERSION" in
+            *~*)
+              kind=--prerelease
+              notes="Release candidate $VERSION, for testing on a device before the release. It is not announced and not on any source.
+
+          The iphoneos-arm64 package is for rootless jailbreaks such as Dopamine, and the iphoneos-arm64e package for RootHide." ;;
+            *)
+              kind=--latest
+              notes="Codling $VERSION. The iphoneos-arm64 package is for rootless jailbreaks such as Dopamine, and the iphoneos-arm64e package for RootHide." ;;
+          esac
+          gh release create "$TAG" --repo "$REPO" "$kind" --verify-tag \
+            --title "Codling $VERSION" --notes "$notes" com.nexusjb.codling_*.deb SHA256SUMS
+
