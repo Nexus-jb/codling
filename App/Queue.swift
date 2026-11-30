@@ -992,6 +992,11 @@ private struct ReviewView: View {
                     if plan.changes.contains(where: { $0.kind == .remove && $0.package == "com.nexusjb.codling" }) {
                         StatusLine(symbol: "exclamationmark.triangle.fill", text: "This removes Codling itself.", color: .red)
                             .padding(.top, 10)
+                    } else if plan.changes.contains(where: { $0.package == "com.nexusjb.codling" }) {
+                        // Its package registers the app again at the end,
+                        // which closes the running copy on rootless.
+                        StatusLine(symbol: "arrow.clockwise.circle", text: "This installs Codling itself. iOS may close Codling as it finishes; the change is still made. Open Codling again then.", color: .blue, font: .footnote)
+                            .padding(.top, 10)
                     }
                     VStack(spacing: 8) {
                         if !plan.isEmpty {
