@@ -76,6 +76,18 @@ final class BurrowStateTests: XCTestCase {
         XCTAssertEqual(state.turnedOffBySafeMode.map(\.tweak), ["Foo"])
     }
 
+    func testATweakTurnedOffAgainShowsOnce() throws {
+        // On the iPhone 14 Pro Max, Safe Mode turned the SpringBoard probe
+        // off, it was turned back on, and Safe Mode turned it off again; the
+        // list showed every one of those events while it was off.
+        let again = sample.replacingOccurrences(
+            of: #""text":"turned off Bar in com.example.app: an uncaught exception"}],"#,
+            with: #""text":"turned off Bar in com.example.app: an uncaught exception"},{"action":"on","date":"2026-11-30T21:07:00Z","process":"com.apple.springboard","tweak":"Foo","text":"turned Foo back on in com.apple.springboard"},{"action":"safe-mode","date":"2026-11-30T22:19:00Z","process":"com.apple.springboard","tweak":"Foo","text":"turned off Foo in com.apple.springboard: again"}],"#)
+        let state = try BurrowState.decode(Data(again.utf8))
+        XCTAssertEqual(state.safeModeEvents.filter { $0.tweak == "Foo" }.count, 2)
+        XCTAssertEqual(state.turnedOffBySafeMode.map(\.text), ["turned off Foo in com.apple.springboard: again"])
+    }
+
     func testSafeModesTweaksCanBeRemovedWithTheirPackage() throws {
         let state = try BurrowState.decode(Data(sample.utf8))
         let byTweak = Dictionary(state.safeModeEvents.map { ($0.tweak, $0) }, uniquingKeysWith: { first, _ in first })
