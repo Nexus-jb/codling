@@ -34,6 +34,11 @@ struct RuntimeEnvironment {
     /// root when RootHide; nil when not detected.
     let jailbreakRoot: String?
 
+    /// Whether Dopamine loads no tweaks at the moment (TweakInjection).
+    var tweakInjectionOff: Bool {
+        TweakInjection.isOff(jailbreakRoot: jailbreakRoot)
+    }
+
     static func current(bundle: Bundle = .main, fileManager: FileManager = .default) -> RuntimeEnvironment {
         let info = bundle.infoDictionary ?? [:]
         let path = bundle.bundlePath

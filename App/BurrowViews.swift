@@ -35,6 +35,11 @@ final class BurrowModel: ObservableObject {
         self.environment = environment
     }
 
+    /// Whether Dopamine loads no tweaks at the moment, whichever loader.
+    var tweakInjectionOff: Bool {
+        environment.tweakInjectionOff
+    }
+
     var state: BurrowState? {
         if case .ready(let state) = phase {
             return state
@@ -390,7 +395,12 @@ private struct BurrowStateSections: View {
             ToolHeader(symbol: "bolt.horizontal.circle", color: .blue, title: "Loader") {
                 VStack(spacing: 6) {
                     row("Tweak loader", state.loader)
+                    row("Tweak injection", model.tweakInjectionOff ? "Off in Dopamine" : "On")
                     row("Safe Mode", state.safeModeSince.map { "On since \(Self.format($0))" } ?? "Off")
+                }
+                if model.tweakInjectionOff {
+                    TweakInjectionOffNote()
+                        .padding(.top, 2)
                 }
                 if let until = state.trialUntil {
                     ToolNote(text: "Burrow watches SpringBoard closely until \(Self.format(until)), and goes back to ElleKit's loader by itself if SpringBoard crashes twice.")
@@ -770,3 +780,15 @@ private extension View {
         }
     }
 }
+
+/// Says that Dopamine loads no tweaks, and how to turn them back on.
+struct TweakInjectionOffNote: View {
+    var body: some View {
+        Label("Tweak injection is off in Dopamine, so no tweak loads, even after SpringBoard restarts. Dopamine turns it off when you do in its settings, and by itself after the system crashes. Turn Tweak Injection on in Dopamine's settings and let it reboot the userspace.",
+              systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote)
+            .foregroundColor(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
