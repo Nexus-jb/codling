@@ -49,4 +49,15 @@ public struct AptListsFreshness: Equatable {
         let signs = ["Failed to fetch", "Unable to fetch some archives"]
         return signs.contains { output.contains($0) }
     }
+
+    /// apt could not reach a source's server, or would not trust it. Reading
+    /// the lists again would not help: they come from the same server.
+    public static func mentionsConnectionFailure(_ output: String) -> Bool {
+        let signs = ["could not connect", "unable to connect", "failed to connect", "connection timed out",
+                     "connection failed", "connection refused", "operation timed out", "could not resolve",
+                     "temporary failure resolving", "network is unreachable", "no route to host",
+                     "certificate verification failed", "could not handshake"]
+        let text = output.lowercased()
+        return signs.contains { text.contains($0) }
+    }
 }
