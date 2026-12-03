@@ -45,15 +45,19 @@ final class AptListsFreshnessTests: XCTestCase {
         XCTAssertFalse(AptListsFreshness.mentionsFailedDownload("dpkg: error processing archive"))
     }
 
-    // A server that cannot be reached is no sign of lists out of date.
-    func testUnreachableServer() {
-        XCTAssertTrue(AptListsFreshness.mentionsUnreachableServer(
+    // A server that cannot be reached or trusted is no sign of lists out of
+    // date.
+    func testConnectionFailure() {
+        XCTAssertTrue(AptListsFreshness.mentionsConnectionFailure(
             "E: Failed to fetch https://repo.example/debs/a.deb  Could not connect to repo.example:443 (192.0.2.1), connection timed out"))
-        XCTAssertTrue(AptListsFreshness.mentionsUnreachableServer(
+        XCTAssertTrue(AptListsFreshness.mentionsConnectionFailure(
             "E: Failed to fetch https://repo.example/debs/a.deb  Temporary failure resolving 'repo.example'"))
-        XCTAssertFalse(AptListsFreshness.mentionsUnreachableServer(
+        XCTAssertTrue(AptListsFreshness.mentionsConnectionFailure(
+            "E: Failed to fetch https://repo.example/./a.deb  Certificate verification failed: The certificate is NOT trusted. "
+                + "The certificate issuer is unknown.  Could not handshake: Error in the certificate verification. [IP: 192.0.2.1 443]"))
+        XCTAssertFalse(AptListsFreshness.mentionsConnectionFailure(
             "E: Failed to fetch https://havoc.app/debs/x.deb  404  Not Found\nE: Unable to fetch some archives"))
-        XCTAssertFalse(AptListsFreshness.mentionsUnreachableServer(
+        XCTAssertFalse(AptListsFreshness.mentionsConnectionFailure(
             "E: Failed to fetch https://repo.example/debs/a.deb  Hash Sum mismatch"))
     }
 }

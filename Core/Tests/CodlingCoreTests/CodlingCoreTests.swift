@@ -204,6 +204,7 @@ final class AptDiagnosticsTests: XCTestCase {
             ("Err:3 https://repo.example ./ InRelease  Temporary failure resolving 'repo.example'", "no-network", .retry),
             ("E: Failed to fetch https://repo.example/debs/a.deb  Could not connect to repo.example:443 (192.0.2.1), connection timed out", "no-network", .retry),
             ("Err:2 https://repo.example ./ InRelease  Connection failed [IP: 192.0.2.1 443]", "no-network", .retry),
+            ("E: Failed to fetch https://repo.example/./a.deb  Certificate verification failed: The certificate is NOT trusted. The certificate issuer is unknown.  Could not handshake: Error in the certificate verification. [IP: 192.0.2.1 443]", "untrusted-certificate", nil),
             ("E: Failed to fetch https://repo.example/debs/a.deb  404  Not Found", "not-found", .refreshSources),
             ("E: You don't have enough free space in /var/jb/var/cache/apt/archives/.", "disk-full", .retry),
             ("dpkg-deb: error: '/tmp/a.deb' is not a Debian format archive", "damaged-archive", .retry),

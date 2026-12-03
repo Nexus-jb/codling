@@ -590,11 +590,12 @@ final class QueueModel: ObservableObject {
     /// apt could not download a package the review showed, as when a source
     /// replaced the file that apt's lists name. Reads the lists again and
     /// reviews the change again, once per review, and returns true. Returns
-    /// false when the failure stands: the server could not be reached,
-    /// apt could not read the lists, or the lists were read again already.
+    /// false when the failure stands: the server could not be reached or
+    /// trusted, apt could not read the lists, or the lists were read again
+    /// already.
     private func reviewAgain(afterFailedDownload output: String, operations: [PackageOperation]) async -> Bool {
         guard !listsReadAgain, AptListsFreshness.mentionsFailedDownload(output),
-              !AptListsFreshness.mentionsUnreachableServer(output) else {
+              !AptListsFreshness.mentionsConnectionFailure(output) else {
             return false
         }
         listsReadAgain = true
