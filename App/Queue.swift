@@ -113,6 +113,9 @@ final class QueueModel: ObservableObject {
     @Published private(set) var needsRespring = false
     /// Downloads bought packages; set when the app starts.
     weak var accounts: PaymentAccounts?
+    /// The sources and their index, for downloading a package apt refused
+    /// (downloadRefused); set when the app starts.
+    weak var sources: SourcesModel?
 
     // apt's lists, brought up to date in the background (AptListsFreshness).
     private var lists = AptListsFreshness()
@@ -454,7 +457,7 @@ final class QueueModel: ObservableObject {
     /// Backs up what the change removes or replaces, makes the reviewed
     /// change, and records it.
     func apply(_ plan: AptPlan, installed: InstalledPackagesModel, statusPath: String?, names: [String: String]) async {
-        let operations = reviewed.isEmpty ? items.map(\.operation) : reviewed
+        var operations = reviewed.isEmpty ? items.map(\.operation) : reviewed
         appliedNames = names
         doneNotes = []
         UIApplication.shared.isIdleTimerDisabled = true
@@ -474,44 +477,59 @@ final class QueueModel: ObservableObject {
         // review's simulation. Downloading first runs that check before
         // anything changes, and leaves the archives in apt's cache for the
         // change itself.
-        phase = .applying("Downloading the packages")
         // The user saw these packages flagged and confirmed them anyway.
         let consented = !plan.unauthenticated.isEmpty
-        let download = await Task.detached(priority: .userInitiated) {
-            RootHelper.download(operations, trustUnsigned: consented, allowRemovals: plan.removesPackages)
-        }.value
-        switch download {
-        case .failure(let failure):
-            phase = .finished(succeeded: false, plan: plan, diagnoses: [], output: failure.message, notes: [])
-            updateListsInBackground()
-            return
-        case .success(let result) where result.status != 0:
-            let unsigned = AptPlan.parse(result.output).unauthenticated
-            if !unsigned.isEmpty && !consented {
-                // Nothing was downloaded or changed: the user decides.
-                var flagged = plan
-                flagged.unauthenticated = unsigned
-                phase = .review(flagged, warnings: listsWarnings,
-                                notes: ["apt cannot verify some of these packages, because their sources are not signed. Confirm again to install them anyway."])
-                return
-            }
-            if await reviewAgain(afterFailedDownload: result.output, operations: operations) {
+        // What Codling downloaded itself, when apt refused a server.
+        var downloaded: RefusedDownloads?
+        download: while true {
+            phase = .applying("Downloading the packages")
+            let current = operations
+            let download = await Task.detached(priority: .userInitiated) {
+                RootHelper.download(current, trustUnsigned: consented, allowRemovals: plan.removesPackages)
+            }.value
+            switch download {
+            case .failure(let failure):
+                phase = .finished(succeeded: false, plan: plan, diagnoses: [], output: failure.message, notes: [])
                 updateListsInBackground()
                 return
+            case .success(let result) where result.status != 0:
+                let unsigned = AptPlan.parse(result.output).unauthenticated
+                if !unsigned.isEmpty && !consented {
+                    // Nothing was downloaded or changed: the user decides.
+                    var flagged = plan
+                    flagged.unauthenticated = unsigned
+                    phase = .review(flagged, warnings: listsWarnings,
+                                    notes: ["apt cannot verify some of these packages, because their sources are not signed. Confirm again to install them anyway."])
+                    return
+                }
+                if downloaded == nil {
+                    let refused = await downloadRefused(result.output, plan: plan, operations: operations, names: names)
+                    downloaded = refused
+                    if !refused.taken.isEmpty {
+                        // apt takes them from its cache, after checking them
+                        // as any other download.
+                        operations = refused.operations
+                        continue download
+                    }
+                }
+                if await reviewAgain(afterFailedDownload: result.output, operations: operations) {
+                    updateListsInBackground()
+                    return
+                }
+                phase = .finished(succeeded: false, plan: plan, diagnoses: downloadDiagnoses(result.output),
+                                  output: result.output, notes: downloaded?.problems ?? [])
+                updateListsInBackground()
+                return
+            default:
+                break download
             }
-            phase = .finished(succeeded: false, plan: plan, diagnoses: downloadDiagnoses(result.output),
-                              output: result.output, notes: [])
-            updateListsInBackground()
-            return
-        default:
-            break
         }
 
         phase = .applying("Reading the installed packages")
         await installed.load(statusPath: statusPath)
         let before = installed.versions
 
-        var notes: [String] = []
+        var notes: [String] = downloaded?.note.map { [$0] } ?? []
         var backups: [String: String] = [:]
         let replaced = plan.changes.filter { $0.kind != .install }.map(\.package).filter { before[$0] != nil }
         if !replaced.isEmpty {
@@ -610,6 +628,88 @@ final class QueueModel: ObservableObject {
         show(simulation, operations: operations,
              notes: ["A package could not be downloaded, so Codling read the sources again in case one changed its files. Nothing was installed yet; confirm again."])
         return true
+    }
+
+    /// What downloadRefused did: the operations with each package it
+    /// downloaded as a checked download, their names, and what went wrong.
+    private struct RefusedDownloads {
+        var operations: [PackageOperation]
+        var taken: [String] = []
+        var hosts: Set<String> = []
+        var problems: [String] = []
+
+        /// What the finished change tells the user.
+        var note: String? {
+            guard !taken.isEmpty else { return nil }
+            let servers = hosts.sorted().joined(separator: ", ")
+            let certificates = hosts.count == 1 ? "the certificate of \(servers)" : "the certificates of \(servers)"
+            let trusted = hosts.count == 1 ? "it" : "them"
+            let packages = taken.count == 1 ? "it" : "them"
+            return "apt does not trust \(certificates), so Codling downloaded \(taken.joined(separator: ", ")) "
+                + "itself, as iOS trusts \(trusted), and checked \(packages) against the SHA256 hash apt lists."
+        }
+    }
+
+    /// apt would not download some packages because it could not verify the
+    /// HTTPS certificates of their servers (UntrustedServers). For each
+    /// package the queue installs, Codling downloads the version apt chose
+    /// from the address its index lists, with iOS, which may trust the
+    /// server. The helper keeps the file only when it matches the SHA256 hash
+    /// apt lists for that version, as with a purchase (take-purchase); apt
+    /// then takes it from its cache. Packages apt adds itself, such as
+    /// dependencies, are left to apt.
+    private func downloadRefused(_ output: String, plan: AptPlan, operations: [PackageOperation],
+                                 names: [String: String]) async -> RefusedDownloads {
+        var result = RefusedDownloads(operations: operations)
+        let refused = UntrustedServers.refusedAddresses(in: output)
+        guard !refused.isEmpty, let sources, let store = sources.store else {
+            return result
+        }
+        for (index, operation) in operations.enumerated() {
+            guard case .install(let package) = operation,
+                  let version = plan.changes.first(where: {
+                      $0.package == package && ($0.kind == .install || $0.kind == .upgrade)
+                  })?.version,
+                  let destination = PurchaseInbox.file(package: package, version: version) else {
+                continue
+            }
+            // The address of that version in a source apt refused.
+            var address: URL?
+            for offer in (try? await store.offers(of: package)) ?? [] {
+                guard let info = sources.info(for: offer.source),
+                      let records = try? await store.versions(of: package, source: offer.source),
+                      let record = records.first(where: { $0.version == version }),
+                      let url = info.url(record.filename),
+                      refused.contains(UntrustedServers.address(url.absoluteString)) else {
+                    continue
+                }
+                address = url
+                break
+            }
+            guard let address else { continue }
+            let name = names[package] ?? items.first(where: { $0.operation.package == package })?.name ?? package
+            phase = .applying("Downloading \(name)")
+            do {
+                try await sources.downloadFile(address, to: destination)
+            } catch {
+                let message = (error as? RefreshError)?.message ?? RefreshError.describe(error)
+                result.problems.append("Codling could not download \(name) itself either: \(message)")
+                continue
+            }
+            let taken = await Task.detached(priority: .userInitiated) {
+                RootHelper.takePurchase(package, version: version)
+            }.value
+            if case .failure(let failure) = taken {
+                result.problems.append("\(name): \(failure.message)")
+                continue
+            }
+            result.operations[index] = .purchased(package, version: version)
+            result.taken.append(name)
+            if let host = address.host {
+                result.hosts.insert(host)
+            }
+        }
+        return result
     }
 
     /// What went wrong in a failed download or change, with the lock that
