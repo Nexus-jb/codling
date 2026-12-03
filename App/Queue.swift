@@ -311,8 +311,11 @@ final class QueueModel: ObservableObject {
             await running.value
         }
         var updated = false
-        if !onlyRemovals && !lists.isFresh(now: Date(), sources: sourceAddresses) {
+        // An update is due when Codling refreshed its sources since apt's
+        // lists were read, even if they are younger than the window.
+        if !onlyRemovals && (listsUpdateDue || !lists.isFresh(now: Date(), sources: sourceAddresses)) {
             phase = .preparing("Updating apt's package lists")
+            listsUpdateDue = false
             if let failure = await updateListsNow() {
                 phase = .blocked([], output: failure.message)
                 return
@@ -357,9 +360,12 @@ final class QueueModel: ObservableObject {
         phase = .preparing("Working out the changes")
         let planned = operations
         var simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(planned) }.value
-        if !updated, case .success(let result) = simulation, result.status != 0,
-           AptListsFreshness.mentionsMissingPackage(result.output) {
-            // A source published it after apt's lists were read.
+        if !updated, case .success(let result) = simulation,
+           result.status != 0 ? AptListsFreshness.mentionsMissingPackage(result.output)
+                              : Self.installsNothing(planned, output: result.output) {
+            // A source published it after apt's lists were read: apt does
+            // not know the package, or knows only the version installed, so
+            // an upgrade Codling offers would change nothing.
             phase = .preparing("Updating apt's package lists")
             if let failure = await updateListsNow() {
                 phase = .blocked([], output: failure.message)
@@ -369,6 +375,12 @@ final class QueueModel: ObservableObject {
             simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(planned) }.value
         }
         show(simulation, operations: planned, notes: undoing == nil ? [] : undoNotes)
+    }
+
+    /// Whether the queue asks apt to install something and apt would change
+    /// nothing at all.
+    private static func installsNothing(_ operations: [PackageOperation], output: String) -> Bool {
+        operations.contains { !$0.isRemoval } && AptPlan.parse(output).isEmpty
     }
 
     /// The review, or why apt cannot make the change.
