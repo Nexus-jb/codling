@@ -44,4 +44,16 @@ final class AptListsFreshnessTests: XCTestCase {
             "E: Failed to fetch https://havoc.app/debs/x.deb  404  Not Found\nE: Unable to fetch some archives"))
         XCTAssertFalse(AptListsFreshness.mentionsFailedDownload("dpkg: error processing archive"))
     }
+
+    // A server that cannot be reached is no sign of lists out of date.
+    func testUnreachableServer() {
+        XCTAssertTrue(AptListsFreshness.mentionsUnreachableServer(
+            "E: Failed to fetch https://repo.example/debs/a.deb  Could not connect to repo.example:443 (192.0.2.1), connection timed out"))
+        XCTAssertTrue(AptListsFreshness.mentionsUnreachableServer(
+            "E: Failed to fetch https://repo.example/debs/a.deb  Temporary failure resolving 'repo.example'"))
+        XCTAssertFalse(AptListsFreshness.mentionsUnreachableServer(
+            "E: Failed to fetch https://havoc.app/debs/x.deb  404  Not Found\nE: Unable to fetch some archives"))
+        XCTAssertFalse(AptListsFreshness.mentionsUnreachableServer(
+            "E: Failed to fetch https://repo.example/debs/a.deb  Hash Sum mismatch"))
+    }
 }

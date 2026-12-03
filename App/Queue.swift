@@ -125,6 +125,12 @@ final class QueueModel: ObservableObject {
     private var listsUpdateDue = false
     /// What the last apt-get update said about sources it could not read.
     private var listsWarnings: [AptDiagnosis] = []
+    /// Whether the last apt-get update read nothing, because another apt-get
+    /// held apt's lock.
+    private var listsLocked: Bool { listsWarnings.contains { $0.id == "lock-held" } }
+    /// Whether apt's lists were read again after a download for this review
+    /// failed. They are read again once: a second failure stands.
+    private var listsReadAgain = false
     private static let listsUpdatedKey = "AptListsUpdatedAt"
     private static let listsSourcesKey = "AptListsSources"
 
@@ -207,6 +213,7 @@ final class QueueModel: ObservableObject {
 
     func backToEditing() {
         reviewed = []
+        listsReadAgain = false
         defer { updateListsInBackground() }
         if undoing != nil, case .review = phase {
             items = []
@@ -276,7 +283,8 @@ final class QueueModel: ObservableObject {
 
     /// Runs apt-get update. Sources that could not be read keep their last
     /// lists, and their warnings show in the review. Returns the helper's
-    /// failure when apt could not run at all.
+    /// failure when apt could not run at all. While another apt-get holds
+    /// apt's lock, apt reads nothing: the lists stay as old as they were.
     private func updateListsNow() async -> RootHelper.Failure? {
         let sources = sourceAddresses
         switch await Task.detached(priority: .userInitiated, operation: { RootHelper.updateLists() }).value {
@@ -284,6 +292,9 @@ final class QueueModel: ObservableObject {
             return failure
         case .success(let result):
             listsWarnings = result.status == 0 ? [] : AptDiagnostics.diagnose(result.output)
+            if listsLocked {
+                return nil
+            }
             let date = Date()
             lists.recordUpdate(at: date, sources: sources)
             UserDefaults.standard.set(date, forKey: Self.listsUpdatedKey)
@@ -304,6 +315,7 @@ final class QueueModel: ObservableObject {
         let queued = items
         guard !queued.isEmpty else { return }
         reviewed = []
+        listsReadAgain = false
         defer { updateListsInBackground() }
         let onlyRemovals = queued.allSatisfy(\.operation.isRemoval)
         if let running = listsUpdate, !onlyRemovals {
@@ -483,22 +495,11 @@ final class QueueModel: ObservableObject {
                                 notes: ["apt cannot verify some of these packages, because their sources are not signed. Confirm again to install them anyway."])
                 return
             }
-            if AptListsFreshness.mentionsFailedDownload(result.output) {
-                lists.invalidate()
-                UserDefaults.standard.removeObject(forKey: Self.listsUpdatedKey)
-                phase = .preparing("A source changed its files. Updating apt's package lists")
-                if let failure = await updateListsNow() {
-                    phase = .blocked([], output: failure.message)
-                } else {
-                    phase = .preparing("Working out the changes")
-                    let simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(operations) }.value
-                    show(simulation, operations: operations,
-                         notes: ["A source changed its files while you reviewed, so Codling read them again. Nothing was installed yet; confirm again."])
-                }
+            if await reviewAgain(afterFailedDownload: result.output, operations: operations) {
                 updateListsInBackground()
                 return
             }
-            phase = .finished(succeeded: false, plan: plan, diagnoses: AptDiagnostics.diagnose(result.output),
+            phase = .finished(succeeded: false, plan: plan, diagnoses: downloadDiagnoses(result.output),
                               output: result.output, notes: [])
             updateListsInBackground()
             return
@@ -556,22 +557,10 @@ final class QueueModel: ObservableObject {
             ChangeHistory.save(history)
         }
 
+        // apt downloads before it changes anything, so a failed download
+        // changed nothing.
         if case .success(let command) = result, command.status != 0, after == before,
-           AptListsFreshness.mentionsFailedDownload(command.output) {
-            // A source replaced a file after apt's lists were read. apt
-            // downloads before it changes anything, so nothing changed: read
-            // the lists again and review the change again.
-            lists.invalidate()
-            UserDefaults.standard.removeObject(forKey: Self.listsUpdatedKey)
-            phase = .preparing("A source changed its files. Updating apt's package lists")
-            if let failure = await updateListsNow() {
-                phase = .blocked([], output: failure.message)
-            } else {
-                phase = .preparing("Working out the changes")
-                let simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(operations) }.value
-                show(simulation, operations: operations,
-                     notes: ["A source changed its files while you reviewed, so Codling read them again. Nothing was installed yet; confirm again."])
-            }
+           await reviewAgain(afterFailedDownload: command.output, operations: operations) {
             updateListsInBackground()
             return
         }
@@ -581,7 +570,7 @@ final class QueueModel: ObservableObject {
             phase = .finished(succeeded: false, plan: plan, diagnoses: [], output: failure.message, notes: notes)
         case .success(let command):
             let succeeded = command.status == 0
-            let diagnoses = succeeded ? [] : AptDiagnostics.diagnose(command.output)
+            let diagnoses = succeeded ? [] : downloadDiagnoses(command.output)
             if succeeded {
                 let cleaned = await removeChosenSettings(stillInstalled: Set(after.keys), names: names)
                 doneNotes = cleaned.done
@@ -596,6 +585,39 @@ final class QueueModel: ObservableObject {
             }
         }
         updateListsInBackground()
+    }
+
+    /// apt could not download a package the review showed, as when a source
+    /// replaced the file that apt's lists name. Reads the lists again and
+    /// reviews the change again, once per review, and returns true. Returns
+    /// false when the failure stands: the server could not be reached,
+    /// apt could not read the lists, or the lists were read again already.
+    private func reviewAgain(afterFailedDownload output: String, operations: [PackageOperation]) async -> Bool {
+        guard !listsReadAgain, AptListsFreshness.mentionsFailedDownload(output),
+              !AptListsFreshness.mentionsUnreachableServer(output) else {
+            return false
+        }
+        listsReadAgain = true
+        lists.invalidate()
+        UserDefaults.standard.removeObject(forKey: Self.listsUpdatedKey)
+        phase = .preparing("A download failed. Updating apt's package lists")
+        guard await updateListsNow() == nil, !listsLocked else {
+            return false
+        }
+        phase = .preparing("Working out the changes")
+        let simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(operations) }.value
+        show(simulation, operations: operations,
+             notes: ["A package could not be downloaded, so Codling read the sources again in case one changed its files. Nothing was installed yet; confirm again."])
+        return true
+    }
+
+    /// What went wrong in a failed download or change, with the lock that
+    /// kept apt from reading its lists again, when another apt-get held it.
+    private func downloadDiagnoses(_ output: String) -> [AptDiagnosis] {
+        let found = AptDiagnostics.diagnose(output)
+        let lock = listsLocked && AptListsFreshness.mentionsFailedDownload(output) && !found.contains { $0.id == "lock-held" }
+            ? listsWarnings.filter { $0.id == "lock-held" } : []
+        return found + lock
     }
 
     /// The files dpkg lists for these packages.

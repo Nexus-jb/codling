@@ -206,7 +206,7 @@ public enum AptDiagnostics {
              title: "The source has not been updated",
              explanation: "The source's Release file has passed its expiry date, so apt no longer trusts it to be current.",
              advice: "Wait for the source's owner to update it. If the device's clock is wrong, set it automatically."),
-        Rule("no-network", #"temporary failure resolving|could not resolve|network is unreachable|no route to host|not connected to the internet"#,
+        Rule("no-network", #"temporary failure resolving|could not resolve|network is unreachable|no route to host|not connected to the internet|(?:could not|unable to|failed to) connect|connection (?:timed out|failed|refused)"#,
              title: "The server could not be reached",
              explanation: "The device could not connect to the source's server.",
              advice: "Check the internet connection, then try again.",

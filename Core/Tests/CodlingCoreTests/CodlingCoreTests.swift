@@ -202,6 +202,8 @@ final class AptDiagnosticsTests: XCTestCase {
             ("E: Release file for https://repo.example/./InRelease is not valid yet (invalid for another 2d 3h).", "not-valid-yet", .refreshSources),
             ("E: Release file for https://repo.example/./InRelease is expired (invalid since 12d 4h).", "expired", nil),
             ("Err:3 https://repo.example ./ InRelease  Temporary failure resolving 'repo.example'", "no-network", .retry),
+            ("E: Failed to fetch https://repo.example/debs/a.deb  Could not connect to repo.example:443 (192.0.2.1), connection timed out", "no-network", .retry),
+            ("Err:2 https://repo.example ./ InRelease  Connection failed [IP: 192.0.2.1 443]", "no-network", .retry),
             ("E: Failed to fetch https://repo.example/debs/a.deb  404  Not Found", "not-found", .refreshSources),
             ("E: You don't have enough free space in /var/jb/var/cache/apt/archives/.", "disk-full", .retry),
             ("dpkg-deb: error: '/tmp/a.deb' is not a Debian format archive", "damaged-archive", .retry),
