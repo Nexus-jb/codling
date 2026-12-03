@@ -55,6 +55,9 @@ jobs:
       - name: Test the helper's editing of codling.sources
         run: sh scripts/test-sources.sh
 
+      - name: Test the helper's time limit for apt
+        run: sh scripts/test-run-limit.sh
+
       - name: Test the helper's checks of purchased packages
         run: sh scripts/test-purchases.sh
 
