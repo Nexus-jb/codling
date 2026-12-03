@@ -76,8 +76,10 @@
 //                          codling.sources is deleted; other files stay, as
 //                          their package manager may own them.
 //   codling-helper take-purchase PACKAGE VERSION
-//                          takes the .deb Codling downloaded after a
-//                          purchase from its caches (PACKAGE_VERSION.deb in
+//                          takes the .deb Codling downloaded itself, after a
+//                          purchase or when apt would not trust the
+//                          certificate of the source's server, from its
+//                          caches (PACKAGE_VERSION.deb in
 //                          the inbox below, a name the helper makes itself,
 //                          opened without following links), checks it
 //                          against the SHA256 hash apt lists for that

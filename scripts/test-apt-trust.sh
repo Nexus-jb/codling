@@ -166,6 +166,17 @@ expect "$status" 0 "print-uris works out the change"
 name=$("$work/driver" uris "$work/uris.txt" paid-signed 2:1.0-1 || true)
 expect "$name" "paid-signed_2%3a1.0-1_all.deb" "the helper reads apt's name for the archive"
 
+# print-uris names an archive from the unsigned source too, without
+# consent: it downloads nothing. Codling stages a package it downloaded
+# itself from such a source, when apt does not trust the server's
+# certificate, the same way as a purchase.
+status=0
+apt-get install -qq -y --print-uris -o "Dir::Cache::Archives=$work/empty/" paid-unsigned=1.0 \
+    > "$work/uris-unsigned.txt" 2>&1 || status=$?
+expect "$status" 0 "print-uris works out a change from an unsigned source"
+expect "$("$work/driver" uris "$work/uris-unsigned.txt" paid-unsigned 1.0 || true)" "paid-unsigned_1.0_all.deb" \
+    "the helper reads apt's name for an archive from an unsigned source"
+
 # 3. A cached archive from the signed source is installed without a download.
 cp "$work/build/paid-signed.deb" "$archives/$name"
 expect "$(run paid-signed=2:1.0-1)" 0 "a cached package from a signed source is taken"

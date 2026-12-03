@@ -44,7 +44,8 @@ struct CodlingApp: App {
         MediaLoader.shared = MediaLoader(environment: environment)
         // Web depictions keep nothing between launches.
         WebDepictionView.emptyAppSession()
-        _sources = StateObject(wrappedValue: SourcesModel(environment: environment))
+        let sources = SourcesModel(environment: environment)
+        _sources = StateObject(wrappedValue: sources)
         // The launch screen is for the first refresh; after it Codling opens
         // on its index at once.
         _launched = State(initialValue: SourcesModel.refreshedBefore)
@@ -54,6 +55,9 @@ struct CodlingApp: App {
         let accounts = PaymentAccounts(environment: environment)
         let queue = QueueModel()
         queue.accounts = accounts
+        // It downloads a package itself, from the address in the sources'
+        // index, when apt does not trust the package's server.
+        queue.sources = sources
         // The queue tells the reports what a change did, for install
         // results the user chose to share.
         let reports = ReportsModel(environment: environment)
