@@ -23,7 +23,9 @@
 //                          packages Codling shows. Sources that are not
 //                          signed are read too, as other package managers
 //                          do; Codling warns about their packages before
-//                          installing them.
+//                          installing them. It is stopped after five
+//                          minutes: a server that stalls must not keep
+//                          apt's lock.
 //   codling-helper simulate OPERATION...
 //                          runs apt-get install -s, which works out what a
 //                          change would do and changes nothing. An operation
@@ -45,6 +47,8 @@
 //                          not in a simulation: without --trust-unsigned it
 //                          stops, before downloading, at packages from
 //                          sources that are not signed, and names them.
+//                          It is stopped after fifteen minutes; apply,
+//                          which runs dpkg, never is.
 //   codling-helper respring
 //                          stops SpringBoard with SIGKILL, and launchd starts
 //                          it again at once, so that tweaks load. Codling
@@ -138,6 +142,8 @@
 // provides this.
 int _NSGetExecutablePath(char *buffer, uint32_t *size);
 #endif
+#include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <stdint.h>
@@ -146,6 +152,7 @@ int _NSGetExecutablePath(char *buffer, uint32_t *size);
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -232,12 +239,30 @@ static void tool_search_path(const char *root, char *out, size_t size) {
     }
 }
 
+// Seconds on a clock that changes to the date and time do not move.
+static double monotonic_seconds(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
+
+// The exit status of a program that run_collect_within stopped, as
+// timeout(1) reports it.
+enum { stopped_status = 124 };
+
 // Runs a program from the jailbreak with its output and errors together.
 // Returns its exit status, or -1 when it did not start. *output holds what
 // it printed, at most output_limit bytes, or why it did not start; the
 // caller frees it.
-static int run_collect(const char *root, const char *program, const char *const *arguments, char **output,
-                       size_t *length) {
+//
+// With a time_limit in seconds, the program runs in a process group of its
+// own, which holds what it starts, such as apt's download methods. When it
+// has not finished in time, the group is stopped with SIGTERM, and five
+// seconds later with SIGKILL; the status is stopped_status, and the output
+// ends with a line that says so. Only what changes nothing is given a limit:
+// stopping dpkg half way would leave packages broken.
+static int run_collect_within(const char *root, const char *program, const char *const *arguments,
+                              int time_limit, char **output, size_t *length) {
     *length = 0;
     *output = malloc(output_limit);
     if (!*output) {
@@ -261,9 +286,16 @@ static int run_collect(const char *root, const char *program, const char *const 
     posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDERR_FILENO);
     posix_spawn_file_actions_addclose(&actions, pipe_ends[0]);
     posix_spawn_file_actions_addclose(&actions, pipe_ends[1]);
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    if (time_limit > 0) {
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&attributes, 0);
+    }
     pid_t pid;
-    int spawned = posix_spawn(&pid, path, &actions, NULL, (char *const *)arguments, environment);
+    int spawned = posix_spawn(&pid, path, &actions, &attributes, (char *const *)arguments, environment);
     posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
     close(pipe_ends[1]);
     if (spawned != 0) {
         close(pipe_ends[0]);
@@ -271,7 +303,31 @@ static int run_collect(const char *root, const char *program, const char *const 
         return -1;
     }
 
+    double deadline = monotonic_seconds() + time_limit;
+    int sent = 0;
     for (;;) {
+        if (time_limit > 0) {
+            double left = deadline - monotonic_seconds();
+            if (left <= 0) {
+                if (sent == SIGKILL) {
+                    // Something in the group holds the output open after
+                    // SIGKILL; stop reading.
+                    break;
+                }
+                sent = sent == 0 ? SIGTERM : SIGKILL;
+                killpg(pid, sent);
+                deadline = monotonic_seconds() + 5;
+                continue;
+            }
+            struct pollfd watch = { .fd = pipe_ends[0], .events = POLLIN };
+            int ready = poll(&watch, 1, (int)(left * 1000) + 1);
+            if (ready < 0 && errno != EINTR) {
+                break;
+            }
+            if (ready <= 0) {
+                continue;
+            }
+        }
         char chunk[4096];
         ssize_t got = read(pipe_ends[0], chunk, sizeof chunk);
         if (got < 0 && errno == EINTR) {
@@ -288,23 +344,60 @@ static int run_collect(const char *root, const char *program, const char *const 
         *length += keep;
     }
     close(pipe_ends[0]);
+    if (sent != 0) {
+        // What it started may still hold on after it ended.
+        killpg(pid, SIGKILL);
+    }
     int raw = 0;
     while (waitpid(pid, &raw, 0) < 0 && errno == EINTR) {
+    }
+    if (sent != 0) {
+        char note[160];
+        int minutes = (time_limit + 59) / 60;
+        int written = snprintf(note, sizeof note, "\ncodling-helper: stopped %s after %d minute%s, as it had not finished.\n",
+                               arguments[0], minutes, minutes == 1 ? "" : "s");
+        size_t size = written > 0 ? (size_t)written : 0;
+        if (size > sizeof note - 1) {
+            size = sizeof note - 1;
+        }
+        if (*length + size > output_limit) {
+            *length = output_limit - size;
+        }
+        memcpy(*output + *length, note, size);
+        *length += size;
+        return stopped_status;
     }
     return WIFEXITED(raw) ? WEXITSTATUS(raw) : 128 + WTERMSIG(raw);
 }
 
+static int run_collect(const char *root, const char *program, const char *const *arguments, char **output,
+                       size_t *length) {
+    return run_collect_within(root, program, arguments, 0, output, length);
+}
+
 // Runs a program from the jailbreak with its output and errors together,
-// and prints {"status":N,"output":"..."}.
-static void run_and_report(const char *root, const char *program, const char *const *arguments) {
+// within time_limit seconds when it is not 0 (run_collect_within), and
+// prints {"status":N,"output":"..."}.
+static void run_and_report_within(const char *root, const char *program, const char *const *arguments,
+                                  int time_limit) {
     char *output = NULL;
     size_t length = 0;
-    int status = run_collect(root, program, arguments, &output, &length);
+    int status = run_collect_within(root, program, arguments, time_limit, &output, &length);
     printf("{\"status\":%d,\"output\":", status);
     print_json_string(output ? output : "", length);
     putchar('}');
     free(output);
 }
+
+static void run_and_report(const char *root, const char *program, const char *const *arguments) {
+    run_and_report_within(root, program, arguments, 0);
+}
+
+// How long apt-get may wait for a server that sends nothing, in seconds, and
+// how long apt-get update and a download may take in all. A connection that
+// stalls without closing has kept apt-get update waiting for an hour.
+#define apt_timeout "30"
+enum { update_time_limit = 5 * 60, download_time_limit = 15 * 60 };
 
 // Exits with the error JSON when the helper is not where Codling installs it.
 static void require_root(char root[PATH_MAX]) {
@@ -849,8 +942,10 @@ static size_t add_operations(const char *root, int count, char **operations, con
 static int update_lists(void) {
     char root[PATH_MAX];
     require_root(root);
-    const char *const apt[] = { "apt-get", "update", "-q", "-o", "Acquire::AllowInsecureRepositories=true", NULL };
-    run_and_report(root, "/usr/bin/apt-get", apt);
+    const char *const apt[] = { "apt-get", "update", "-q", "-o", "Acquire::AllowInsecureRepositories=true",
+                                "-o", "Acquire::http::Timeout=" apt_timeout, "-o", "Acquire::https::Timeout=" apt_timeout,
+                                NULL };
+    run_and_report_within(root, "/usr/bin/apt-get", apt, update_time_limit);
     putchar('\n');
     return 0;
 }
@@ -904,7 +999,7 @@ static int install(int count, char **words, int download_only) {
         first++;
     }
     static char buffer[operation_limit][backup_path_size];
-    const char *arguments[operation_limit + 16];
+    const char *arguments[operation_limit + 24];
     size_t used = 0;
     int restores = 0;
     arguments[used++] = "apt-get";
@@ -913,6 +1008,10 @@ static int install(int count, char **words, int download_only) {
     arguments[used++] = "-q";
     if (download_only) {
         arguments[used++] = "--download-only";
+        arguments[used++] = "-o";
+        arguments[used++] = "Acquire::http::Timeout=" apt_timeout;
+        arguments[used++] = "-o";
+        arguments[used++] = "Acquire::https::Timeout=" apt_timeout;
     }
     size_t downgrades = used++;
     arguments[downgrades] = "-q";
@@ -939,7 +1038,7 @@ static int install(int count, char **words, int download_only) {
     }
     arguments[used] = NULL;
     stage_purchases(root, count - first, words + first);
-    run_and_report(root, "/usr/bin/apt-get", arguments);
+    run_and_report_within(root, "/usr/bin/apt-get", arguments, download_only ? download_time_limit : 0);
     putchar('\n');
     return 0;
 }
