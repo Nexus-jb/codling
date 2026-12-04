@@ -24,18 +24,20 @@ works on real devices.
 
 - **Undo.** Codling records your package state before every change, so one tap
   takes you back to how things were.
-- **Smart Safe Mode, with Burrow.** When a tweak crashes SpringBoard or an
-  app, only that tweak is turned off, only in that process, and Codling tells
-  you which one and why. Turn Back On puts it back.
+- **Safe Mode, with Burrow (experimental).** Each crash shows the tweak it
+  happened in, as a suspect only. When an app keeps crashing the same way,
+  Burrow turns off the suspected tweak's package in that app only, and
+  Codling tells you which and why, with a way to turn it back on.
 - **Compatibility first.** Before you install anything, Codling tells you
   whether it supports your iOS version and your jailbreak.
 
 ### Tell developers what is happening
 
-- **Crash reports, only with your consent.** The Burrow screen lists the
-  crashes Burrow blames on a tweak. Send to Developer shows exactly what
-  goes to the tweak's source before it is sent, and only sources that take
-  reports receive them. Share sends a report anywhere you choose. Share Install Results, off until you turn it on,
+- **Crash reports, only with your consent.** The Burrow screen lists
+  Burrow's crashes with the suspected tweak and the other tweaks that were
+  loaded. Send to Developer appears only for a crash that came back 3
+  times, shows exactly what goes to the tweak's source before it is sent,
+  and only sources that take reports receive them. Share sends a report anywhere you choose. Share Install Results, off until you turn it on,
   tells sources whether their packages installed.
   [docs/reports.md](docs/reports.md) describes the format.
 - **Real-world compatibility data** for each iOS version and jailbreak, opt-in

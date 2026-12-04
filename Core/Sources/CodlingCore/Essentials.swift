@@ -23,7 +23,7 @@ public enum Essentials {
     /// package's own control file uses.
     public static let all: [Essential] = [
         Essential(identifier: "com.nexusjb.burrow", name: "Burrow",
-                  reason: "Tweak injection, with Safe Mode for a tweak that crashes an app"),
+                  reason: "Tweak injection, with an experimental Safe Mode for apps that keep crashing"),
         Essential(identifier: "preferenceloader", name: "PreferenceLoader",
                   reason: "Shows tweaks' settings in the Settings app"),
         Essential(identifier: "com.opa334.altlist", name: "AltList",

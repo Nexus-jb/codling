@@ -122,21 +122,36 @@ final class BurrowModel: ObservableObject {
     }
 
     func setTweak(_ tweak: String, on: Bool, in process: String, origin: String) async {
-        guard working == nil else {
+        await setTweaks([tweak], on: on, in: process, origin: origin)
+    }
+
+    /// Turns tweaks on or off in a process, one after another, such as the
+    /// tweaks of a package Safe Mode turned off together. Stops at the first
+    /// that fails.
+    func setTweaks(_ list: [String], on: Bool, in process: String, origin: String) async {
+        guard working == nil, let first = list.first else {
             return
         }
-        let named = state?.tweaks.first(where: { $0.name == tweak })?.displayName ?? tweak
-        let what = tweak == BurrowState.everyTweak ? "Every tweak" : named
+        let named = state?.tweaks.first(where: { $0.name == first })?.displayName ?? first
+        let what = first == BurrowState.everyTweak ? "Every tweak" : named
         working = on ? "Turning \(what) on" : "Turning \(what) off"
-        let result = await Task.detached(priority: .userInitiated) {
-            RootHelper.burrowTweak(on: on, tweak: tweak, process: process)
+        let (result, changed) = await Task.detached(priority: .userInitiated) {
+            var result = RootHelper.burrowTweak(on: on, tweak: first, process: process)
+            var changed = 0
+            for tweak in list.dropFirst() {
+                guard case .success(let command) = result, command.status == 0 else { break }
+                changed += 1
+                result = RootHelper.burrowTweak(on: on, tweak: tweak, process: process)
+            }
+            return (result, changed)
         }.value
         working = nil
+        let failed = changed == 0 ? "Nothing Changed" : "Not Every Tweak Changed"
         switch result {
         case .failure(let failure):
-            outcome = Outcome(origin: origin, title: "Nothing Changed", message: failure.message, offersRespring: false)
+            outcome = Outcome(origin: origin, title: failed, message: failure.message, offersRespring: false)
         case .success(let command) where command.status != 0:
-            outcome = Outcome(origin: origin, title: "Nothing Changed",
+            outcome = Outcome(origin: origin, title: failed,
                               message: command.output.trimmingCharacters(in: .whitespacesAndNewlines),
                               offersRespring: false)
         case .success:
@@ -216,7 +231,7 @@ struct BurrowView: View {
                 case .notInstalled:
                     Card(padding: 14) {
                         ToolHeader(symbol: "puzzlepiece.extension", color: .gray, title: "Burrow is not installed") {
-                            ToolNote(text: "Burrow loads tweaks into apps, with Safe Mode, which turns off a tweak that crashes an app in that app only. Once Burrow is installed, its settings appear here.")
+                            ToolNote(text: "Burrow loads tweaks into apps, with an experimental Safe Mode: when an app keeps crashing the same way, it turns off the suspected tweak's package in that app only. Once Burrow is installed, its settings appear here.")
                         }
                     }
                 case .failed(let message):
@@ -277,26 +292,31 @@ private struct BurrowStateSections: View {
             }
         }
 
-        let events = state.turnedOffBySafeMode
-        if !events.isEmpty {
+        let groups = state.turnedOffBySafeModeGroups
+        if !groups.isEmpty {
             CollapsibleCard(title: "Turned Off by Safe Mode", symbol: "shield.lefthalf.filled", color: .red,
-                            count: events.count, expanded: $showsSafeMode) {
-                DividedRows(items: events.prefix(10).enumerated().map { EventRow(index: $0.offset, event: $0.element) },
-                            dividerInset: 16) { row in
+                            count: groups.count, expanded: $showsSafeMode) {
+                DividedRows(items: Array(groups.prefix(10)), dividerInset: 16) { group in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(eventTitle(row.event))
+                        Text(groupTitle(group))
                             .font(.subheadline.weight(.semibold))
-                        Text(row.event.text)
+                        if group.tweaks.count > 1 {
+                            Text("Turned off together: " + group.tweaks.joined(separator: ", "))
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text(group.event.text)
                             .font(.footnote)
                             .foregroundColor(.secondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 20) {
-                            Button(row.event.tweak == BurrowState.everyTweak ? "Turn Every Tweak Back On" : "Turn Back On") {
-                                Task { await model.setTweak(row.event.tweak, on: true, in: row.event.process, origin: Self.origin) }
+                            Button(group.everyTweak ? "Turn Every Tweak Back On" : "Turn Back On") {
+                                Task { await model.setTweaks(group.tweaks, on: true, in: group.process, origin: Self.origin) }
                             }
                             .disabled(!state.canChangeSettings || model.working != nil)
-                            if let tweak = state.removableTweak(for: row.event), let package = tweak.package {
+                            if let tweak = state.removableTweak(for: group.event), let package = tweak.package {
                                 removeButton(package: package, name: tweak.displayName)
                             }
                         }
@@ -310,8 +330,8 @@ private struct BurrowStateSections: View {
             }
             .padding(.top, 8)
             if showsSafeMode {
-                CardFooter(text: (events.count > 10 ? "The latest 10 are shown. " : "")
-                           + "Safe Mode turns a tweak off in the app it crashed, and nowhere else. Remove takes off the package that installed the tweak, after you review the change.")
+                CardFooter(text: (groups.count > 10 ? "The latest 10 are shown. " : "")
+                           + "Safe Mode is experimental. It acts only when an app keeps crashing: when the same crash comes back 3 times, it turns off the suspected tweak's package in that app, and nowhere else; when the app crashes 3 times in 2 minutes with no clear suspect, every tweak in it. The suspect is where the crash happened, which is not always its cause. Remove takes off the package, after you review the change.")
             }
         }
 
@@ -383,20 +403,13 @@ private struct BurrowStateSections: View {
         }
     }
 
-    private struct EventRow: Identifiable {
-        let index: Int
-        let event: BurrowState.Event
-
-        var id: Int { index }
-    }
-
     private var loaderCard: some View {
         Card(padding: 14) {
             ToolHeader(symbol: "bolt.horizontal.circle", color: .blue, title: "Loader") {
                 VStack(spacing: 6) {
                     row("Tweak loader", state.loader)
                     row("Tweak injection", model.tweakInjectionOff ? "Off in Dopamine" : "On")
-                    row("Safe Mode", state.safeModeSince.map { "On since \(Self.format($0))" } ?? "Off")
+                    row("Safe Mode", state.safeModeSince.map { "On since \(Self.format($0)), experimental" } ?? "Off")
                 }
                 if model.tweakInjectionOff {
                     TweakInjectionOffNote()
@@ -458,11 +471,12 @@ private struct BurrowStateSections: View {
         }
     }
 
-    private func eventTitle(_ event: BurrowState.Event) -> String {
-        let named = state.tweaks.first(where: { $0.name == event.tweak })?.displayName ?? event.tweak
-        let what = event.tweak == BurrowState.everyTweak ? "Every tweak" : named
-        let when = event.date.map { ", \(Self.format($0))" } ?? ""
-        return "\(what) in \(model.name(of: event.process))\(when)"
+    private func groupTitle(_ group: BurrowState.SafeModeGroup) -> String {
+        let suspect = group.event.suspect ?? group.event.tweak
+        let named = state.tweaks.first(where: { $0.name == suspect })?.displayName ?? suspect
+        let what = group.everyTweak ? "Every tweak" : named
+        let when = group.event.date.map { ", \(Self.format($0))" } ?? ""
+        return "\(what) in \(model.name(of: group.process))\(when)"
     }
 
     static func format(_ date: Date) -> String {

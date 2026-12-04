@@ -14,8 +14,7 @@ of runs on ours.
 | A jailbreak | Dopamine, rootless or RootHide |
 
 Rootful jailbreaks are not supported. Burrow, the tweak loader that Safe Mode
-needs, runs on rootless jailbreaks for now; on RootHide, Codling works
-without it.
+needs, runs on both rootless and RootHide.
 
 To apply, join the [Codling Beta Discord server](https://discord.gg/Q6cNndxacQ)
 and post your device, iOS version and jailbreak in #apply. Accepted testers
@@ -81,6 +80,17 @@ When Codling closes by itself, it leaves a crash report. Find it in Settings,
 Privacy & Security, Analytics & Improvements, Analytics Data, in the entries
 that start with `Codling`, and attach it.
 
+### Crashes for Safe Mode
+
+Burrow's Safe Mode is experimental, and this beta is where we measure how
+often the tweak it suspects is the one that caused a crash. If you use
+Burrow's loader and the Burrow screen in Codling lists crashes, you can
+help: open Crash Log, tap Share on a crash, and attach the file to a report,
+with what you were doing and which tweak you think caused it, if you know.
+Share only the crashes you choose to: the file holds the process, the
+tweaks that were loaded, the crashed thread, and your device model and iOS
+version, and nothing that identifies you.
+
 Never post your UDID, passwords, sign-in codes or payment details. A
 security problem goes to us privately, as [SECURITY.md](../SECURITY.md)
 explains, not into a report.
@@ -89,4 +99,3 @@ explains, not into a report.
 
 - Codling does not send crash reports anywhere. Share them yourself, as
   above.
-- Burrow, and so Safe Mode, on RootHide.

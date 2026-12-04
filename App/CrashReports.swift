@@ -243,8 +243,9 @@ struct InstallResultsCard: View {
     }
 }
 
-/// Burrow's crash log on the Burrow screen: each crash with a tweak to
-/// blame, and Send to Developer where the tweak's source takes reports.
+/// Burrow's crash log on the Burrow screen: each crash with its suspect and
+/// the other tweaks that were loaded, and Send to Developer for a crash that
+/// came back, where the suspect's source takes reports.
 struct CrashLogCard: View {
     /// The Burrow screen's, which shows the alert when clearing fails.
     static let origin = "burrow"
@@ -283,8 +284,11 @@ struct CrashLogCard: View {
             }
             .padding(.top, 8)
             .task(id: crashes.map(\.id)) {
-                await reports.prepare(crashes)
-                await reports.sendAutomatically(crashes, loader: state.loader)
+                // One crash does not show that its suspect caused it, so
+                // only a crash that came back may go to a developer.
+                let reportable = state.reportableCrashes
+                await reports.prepare(reportable)
+                await reports.sendAutomatically(reportable, loader: state.loader)
             }
             .sheet(item: $reviewing) { crash in
                 CrashReportSheet(crash: crash, loader: state.loader) { reviewing = nil }
@@ -293,7 +297,7 @@ struct CrashLogCard: View {
                     .accentColor(Palette.text)
             }
             if expanded {
-                CardFooter(text: "Crashes Burrow blames on a tweak. A report goes to the tweak's developer only when you send it, and only through a source that takes crash reports.")
+                CardFooter(text: "Each crash names the tweak it happened in, as a suspect. That is where it crashed, not proof of what caused it: tweaks change the same code, and one can crash in code another changed. Send to Developer appears only for a crash that came back \(BurrowState.reportableRepeats) times, and a report goes only when you send it, through a source that takes crash reports.")
             }
         }
     }
@@ -302,6 +306,10 @@ struct CrashLogCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title(crash))
                 .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(suspect(crash))
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.orange)
                 .fixedSize(horizontal: false, vertical: true)
             if let date = crash.date {
                 Text(date, style: .relative)
@@ -316,6 +324,12 @@ struct CrashLogCard: View {
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .textSelection(.enabled)
+                    .lineLimit(growing: 3)
+            }
+            if !crash.otherTweaks.isEmpty {
+                Text("Also loaded: " + crash.otherTweaks.joined(separator: ", "))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
                     .lineLimit(growing: 3)
             }
             HStack(spacing: 20) {
@@ -358,8 +372,14 @@ struct CrashLogCard: View {
     }
 
     private func title(_ crash: BurrowState.Crash) -> String {
-        let tweak = crash.package?.name ?? crash.tweak ?? "A tweak"
-        return "\(tweak) crashed \(crash.process ?? crash.bundleIdentifier ?? "a process")"
+        "\(crash.process ?? crash.bundleIdentifier ?? "A process") crashed"
+    }
+
+    /// The suspect, and how many crashes here point to it.
+    private func suspect(_ crash: BurrowState.Crash) -> String {
+        let name = crash.package?.name ?? crash.tweak ?? "a tweak"
+        let times = state.repeats(of: crash)
+        return "Suspected: \(name)" + (times > 1 ? " · \(times) crashes point to it" : "")
     }
 }
 
@@ -408,7 +428,7 @@ struct CrashReportSheet: View {
         let recipients = reports.recipients[crash.id] ?? []
         Card(padding: 14) {
             ToolHeader(symbol: "paperplane", color: .blue, title: "Send to the developer?") {
-                ToolNote(text: "This report helps the developer of \(report.package) find and fix the crash. It is sent only to the source below, and only when you tap Send. It holds nothing that identifies you or this device.")
+                ToolNote(text: "This crash came back several times in \(report.tweak)'s code, so \(report.tweak) is suspected. That does not prove it caused the crash: another tweak, or the system, may have. The report lists the other tweaks that were loaded, to help the developer of \(report.package) look into it. It is sent only to the source below, and only when you tap Send. It holds nothing that identifies you or this device.")
             }
         }
         VStack(spacing: 0) {
@@ -417,7 +437,7 @@ struct CrashReportSheet: View {
                         first: index == 0)
             }
             InfoRow(name: "Package", value: "\(report.package) \(report.version)", monospaced: true)
-            InfoRow(name: "Tweak", value: report.tweak)
+            InfoRow(name: "Suspected", value: report.tweak)
             InfoRow(name: "Crashed", value: report.process)
             if let reason = report.reason {
                 InfoRow(name: "Reason", value: reason)
@@ -464,7 +484,7 @@ struct CrashReportSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Always Send")
                         .font(.subheadline.weight(.semibold))
-                    Text("Send the reports of later crashes to \(recipients.map(\.title).joined(separator: " and ")) without asking.")
+                    Text("Send the reports of later crashes that come back to \(recipients.map(\.title).joined(separator: " and ")) without asking.")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

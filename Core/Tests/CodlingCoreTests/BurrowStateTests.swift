@@ -107,6 +107,52 @@ final class BurrowStateTests: XCTestCase {
         XCTAssertNil(state.removableTweak(for: gone))
     }
 
+    func testSafeModeGroupsAPackageTurnedOffTogether() throws {
+        // Burrow turned off Foo and FooApp, both from com.example.foo, in
+        // SpringBoard for a crash that pointed to Foo three times, and every
+        // tweak in backboardd. Bar's event comes from an older Burrow, with
+        // no package or suspect.
+        let together = sample
+            .replacingOccurrences(of: #""com.apple.springboard":["Baz","Foo"]"#,
+                                  with: #""com.apple.springboard":["Baz","Foo","FooApp"]"#)
+            .replacingOccurrences(of: #""events":["#, with: #""events":[{"action":"safe-mode","date":"2026-11-18T00:00:00Z","process":"com.example.app","tweak":"Bar","text":"turned off Bar in com.example.app"},"#)
+            .replacingOccurrences(
+                of: #""text":"turned off Bar in com.example.app: an uncaught exception"}],"#,
+                with: #""text":"turned off Bar in com.example.app: an uncaught exception"},{"action":"safe-mode","date":"2026-12-04T10:00:00Z","process":"com.apple.springboard","tweak":"Foo","package":"com.example.foo","suspect":"Foo","text":"turned off Foo in com.apple.springboard: crashed 3 times"},{"action":"safe-mode","date":"2026-12-04T10:00:00Z","process":"com.apple.springboard","tweak":"FooApp","package":"com.example.foo","suspect":"Foo","text":"turned off FooApp in com.apple.springboard: in the same package as Foo"},{"action":"safe-mode","date":"2026-12-04T10:05:00Z","process":"backboardd","tweak":"*","package":null,"suspect":null,"text":"turned off every tweak in backboardd"}],"#)
+            .replacingOccurrences(of: #""disabledInProcesses":{"#, with: #""disabledInProcesses":{"com.example.app":["Bar"],"#)
+        let state = try BurrowState.decode(Data(together.utf8))
+        let groups = state.turnedOffBySafeModeGroups
+        XCTAssertEqual(groups.map(\.process), ["backboardd", "com.apple.springboard", "com.example.app"])
+        XCTAssertTrue(groups[0].everyTweak)
+        XCTAssertNil(groups[0].package)
+        // The package's two tweaks are one group, with the suspect's reason.
+        XCTAssertEqual(groups[1].package, "com.example.foo")
+        XCTAssertEqual(groups[1].tweaks, ["Foo", "FooApp"])
+        XCTAssertEqual(groups[1].event.text, "turned off Foo in com.apple.springboard: crashed 3 times")
+        // Without a package from Burrow, the tweak's own package or name.
+        XCTAssertNil(groups[2].package)
+        XCTAssertEqual(groups[2].tweaks, ["Bar"])
+        XCTAssertEqual(Set(groups.map(\.id)).count, 3)
+    }
+
+    func testOnlyRepeatedCrashesAreReportable() throws {
+        func crash(_ incident: Int, tweak: String?, process: String) -> String {
+            let suspect = tweak.map { #""tweak":"\#($0)","# } ?? ""
+            return #"{"bundleIdentifier":"\#(process)","date":null,"device":null,"exception":null,"frames":[],"incident":"\#(incident)","packages":{},"process":"P","reason":null,"system":null,\#(suspect)"tweaks":["Bar","Foo"]}"#
+        }
+        let crashes = [crash(1, tweak: "Foo", process: "com.apple.springboard"),
+                       crash(2, tweak: "Foo", process: "com.example.app"),
+                       crash(3, tweak: "Foo", process: "com.apple.springboard"),
+                       crash(4, tweak: "Bar", process: "com.apple.springboard"),
+                       crash(5, tweak: "Foo", process: "com.apple.springboard")]
+        let state = try BurrowState.decode(Data(sample.replacingOccurrences(
+            of: #""wentBack":null}"#, with: #""wentBack":null,"crashes":[\#(crashes.joined(separator: ","))]}"#).utf8))
+        XCTAssertEqual(state.crashLog.map { state.repeats(of: $0) }, [3, 1, 3, 1, 3])
+        XCTAssertEqual(state.reportableCrashes.map(\.id), ["1", "3", "5"])
+        XCTAssertEqual(state.crashLog[0].otherTweaks, ["Bar"])
+        XCTAssertEqual(state.crashLog[0].processKey, "com.apple.springboard")
+    }
+
     func testGroupsByPackage() throws {
         let state = try BurrowState.decode(Data(sample.utf8))
         // The two tweaks of com.example.foo are one group, under its name.
