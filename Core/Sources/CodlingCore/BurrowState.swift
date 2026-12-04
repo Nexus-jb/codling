@@ -97,7 +97,9 @@ public struct BurrowState: Decodable, Equatable {
         /// The process, as Burrow's Safe Mode names it.
         public var processKey: String? { bundleIdentifier ?? process }
 
-        /// The other tweaks that were loaded, sorted.
+        /// The other tweaks in the crash report, sorted. A report lists
+        /// only the libraries on its threads' stacks, so these are not every
+        /// tweak that was loaded: see BurrowState.otherTweaks(loadingInto:).
         public var otherTweaks: [String] { tweaks.filter { $0 != tweak }.sorted() }
     }
 
@@ -272,6 +274,42 @@ public struct BurrowState: Decodable, Equatable {
     public func repeats(of crash: Crash) -> Int {
         guard let tweak = crash.tweak else { return 0 }
         return crashLog.filter { $0.tweak == tweak && $0.processKey == crash.processKey }.count
+    }
+
+    /// The other tweaks that were loaded in a crashed process, as well as
+    /// Codling can tell: those in the crash report, and those whose filter
+    /// loads them there now (every process, every app for a process with a
+    /// bundle identifier, or the process named), unless they are off there.
+    /// A tweak that loads by a class or a framework its filter names cannot
+    /// be told, so it is not listed. Display names, sorted, each once.
+    public func otherTweaks(loadingInto crash: Crash) -> [String] {
+        let process = crash.processKey ?? ""
+        var names = Set<String>()
+        for name in crash.otherTweaks {
+            names.insert(tweaks.first { $0.name == name }?.displayName ?? name)
+        }
+        for tweak in tweaks where tweak.name != crash.tweak {
+            let loads: Bool
+            switch tweak.reach {
+            case .everyProcess:
+                loads = true
+            case .everyApp:
+                loads = crash.bundleIdentifier != nil
+            case .named:
+                let targets = Set(tweak.namedTargets)
+                loads = [crash.bundleIdentifier, crash.process].contains { $0.map(targets.contains) ?? false }
+            case .nothing:
+                loads = false
+            }
+            let off = isOffEverywhere(tweak.name) || placesOff(tweak.name).contains { $0.process == process }
+            if loads && !off {
+                names.insert(tweak.displayName)
+            }
+        }
+        if let suspect = crash.tweak {
+            names.remove(tweaks.first { $0.name == suspect }?.displayName ?? suspect)
+        }
+        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// The crashes whose reports may go to a developer: only a crash that

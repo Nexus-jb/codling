@@ -153,6 +153,31 @@ final class BurrowStateTests: XCTestCase {
         XCTAssertEqual(state.crashLog[0].processKey, "com.apple.springboard")
     }
 
+    func testOtherTweaksLoadedInACrashedProcess() throws {
+        let state = try BurrowState.decode(Data(sample.utf8))
+        func crash(_ bundle: String?, _ process: String, suspect: String?, inReport: [String]) throws -> BurrowState.Crash {
+            let bundleJSON = bundle.map { #""\#($0)""# } ?? "null"
+            let suspectJSON = suspect.map { #""\#($0)""# } ?? "null"
+            let report = inReport.map { #""\#($0)""# }.joined(separator: ",")
+            let json = #"{"bundleIdentifier":\#(bundleJSON),"process":"\#(process)","tweak":\#(suspectJSON),"tweaks":[\#(report)],"packages":{},"frames":[]}"#
+            return try JSONDecoder().decode(BurrowState.Crash.self, from: Data(json.utf8))
+        }
+        // SpringBoard: Foo was in the report, though it is off there now;
+        // Choicy loads into every process. Bar is the suspect.
+        let springboard = try crash("com.apple.springboard", "SpringBoard", suspect: "Bar", inReport: ["Bar", "Foo"])
+        XCTAssertEqual(state.otherTweaks(loadingInto: springboard), ["Choicy", "Foo Tweak"])
+        // An app: every-app tweaks load into it; Web's filter names
+        // Preferences, but Web is the suspect.
+        let preferences = try crash("com.apple.Preferences", "Preferences", suspect: "Web", inReport: ["Web"])
+        XCTAssertEqual(state.otherTweaks(loadingInto: preferences), ["Bar", "Choicy"])
+        // The bank app: FooApp, of Foo Tweak, by name.
+        let bank = try crash("com.example.bank", "Bank", suspect: "Bar", inReport: ["Bar"])
+        XCTAssertEqual(state.otherTweaks(loadingInto: bank), ["Choicy", "Foo Tweak"])
+        // A daemon with every tweak off now: only what the report showed.
+        let daemon = try crash(nil, "backboardd", suspect: nil, inReport: ["Choicy"])
+        XCTAssertEqual(state.otherTweaks(loadingInto: daemon), ["Choicy"])
+    }
+
     func testGroupsByPackage() throws {
         let state = try BurrowState.decode(Data(sample.utf8))
         // The two tweaks of com.example.foo are one group, under its name.
