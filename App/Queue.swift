@@ -134,6 +134,11 @@ final class QueueModel: ObservableObject {
     /// Whether apt's lists were read again after a download for this review
     /// failed. They are read again once: a second failure stands.
     private var listsReadAgain = false
+    /// Counts the times apt read its lists, so that a change reviewed with
+    /// older lists is worked out again before it is made.
+    private var listsGeneration = 0
+    /// listsGeneration when the review on screen was worked out.
+    private var reviewedGeneration = 0
     private static let listsUpdatedKey = "AptListsUpdatedAt"
     private static let listsSourcesKey = "AptListsSources"
 
@@ -170,12 +175,6 @@ final class QueueModel: ObservableObject {
         items.append(Item(operation: operation, name: name, purchase: purchase))
         if case .finished = phase {
             phase = .editing
-        }
-        // apt's lists are brought up to date while the user goes on, so that
-        // the review does not wait for them. A removal needs no lists.
-        if !operation.isRemoval && !lists.isFresh(now: Date(), sources: sourceAddresses) {
-            listsUpdateDue = true
-            updateListsInBackground()
         }
     }
 
@@ -298,6 +297,7 @@ final class QueueModel: ObservableObject {
             if listsLocked {
                 return nil
             }
+            listsGeneration += 1
             let date = Date()
             lists.recordUpdate(at: date, sources: sources)
             UserDefaults.standard.set(date, forKey: Self.listsUpdatedKey)
@@ -309,29 +309,26 @@ final class QueueModel: ObservableObject {
     // MARK: Review and apply
 
     /// Downloads the packages the user bought, then asks apt what the queue
-    /// would do. apt's lists are updated first only when they are not fresh,
-    /// or when apt does not know a package the queue names. A queue that only
-    /// removes packages needs no lists: its review does not wait for them,
-    /// and an update under way meanwhile finishes before the change is made,
-    /// as apt-get holds apt's lock.
+    /// would do, with apt's lists as they are. They are read again first
+    /// only when they are older than AptListsFreshness.window, and after
+    /// apt's answer only when it shows them out of date (listsLookOutOfDate).
+    /// The review does not wait for an update under way in the background:
+    /// if apt reads its lists before the change is made, apply works the
+    /// change out again.
     func review() async {
         let queued = items
         guard !queued.isEmpty else { return }
         reviewed = []
         listsReadAgain = false
         defer { updateListsInBackground() }
-        let onlyRemovals = queued.allSatisfy(\.operation.isRemoval)
-        if let running = listsUpdate, !onlyRemovals {
-            phase = .preparing("Updating apt's package lists")
-            await running.value
-        }
+        // The review uses apt's lists as they are, and reads them again only
+        // when apt's answer shows that they are out of date
+        // (listsLookOutOfDate), or when they are older than the window. A
+        // removal or a file the user opened needs no lists at all.
+        let fromSources = queued.contains { Self.comesFromSources($0.operation) }
         var updated = false
-        // An update is due when Codling refreshed its sources since apt's
-        // lists were read, even if they are younger than the window.
-        if !onlyRemovals && (listsUpdateDue || !lists.isFresh(now: Date(), sources: sourceAddresses)) {
-            phase = .preparing("Updating apt's package lists")
-            listsUpdateDue = false
-            if let failure = await updateListsNow() {
+        if fromSources && !lists.isFresh(now: Date(), sources: sourceAddresses) {
+            if let failure = await bringListsUpToDate() {
                 phase = .blocked([], output: failure.message)
                 return
             }
@@ -356,8 +353,7 @@ final class QueueModel: ObservableObject {
                 } catch where !updated {
                     // The helper checks the download against apt's lists,
                     // which may not have this version yet.
-                    phase = .preparing("Updating apt's package lists")
-                    if let failure = await updateListsNow() {
+                    if let failure = await bringListsUpToDate() {
                         throw PaymentProvider.Failure(message: failure.message)
                     }
                     updated = true
@@ -376,13 +372,8 @@ final class QueueModel: ObservableObject {
         let planned = operations
         var simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(planned) }.value
         if !updated, case .success(let result) = simulation,
-           result.status != 0 ? AptListsFreshness.mentionsMissingPackage(result.output)
-                              : Self.installsNothing(planned, output: result.output) {
-            // A source published it after apt's lists were read: apt does
-            // not know the package, or knows only the version installed, so
-            // an upgrade Codling offers would change nothing.
-            phase = .preparing("Updating apt's package lists")
-            if let failure = await updateListsNow() {
+           await listsLookOutOfDate(result, operations: planned) {
+            if let failure = await bringListsUpToDate() {
                 phase = .blocked([], output: failure.message)
                 return
             }
@@ -392,10 +383,57 @@ final class QueueModel: ObservableObject {
         show(simulation, operations: planned, notes: undoing == nil ? [] : undoNotes)
     }
 
-    /// Whether the queue asks apt to install something and apt would change
-    /// nothing at all.
-    private static func installsNothing(_ operations: [PackageOperation], output: String) -> Bool {
-        operations.contains { !$0.isRemoval } && AptPlan.parse(output).isEmpty
+    /// Whether apt needs its lists of what sources offer for the operation.
+    /// A removal works from what is installed, and a file the user opened
+    /// brings its own package; only its dependencies may come from sources.
+    private static func comesFromSources(_ operation: PackageOperation) -> Bool {
+        switch operation {
+        case .remove, .file: return false
+        case .install, .reinstall, .restore, .purchased: return true
+        }
+    }
+
+    /// Whether apt's answer shows that its lists are older than the sources,
+    /// as when a source published something after apt read them:
+    /// - apt does not know a package, or a version that one needs;
+    /// - apt would change nothing for a package the queue installs from its
+    ///   sources, or install an older version than Codling's index offers.
+    private func listsLookOutOfDate(_ result: RootHelper.CommandResult, operations: [PackageOperation]) async -> Bool {
+        guard operations.contains(where: { !$0.isRemoval }) else { return false }
+        if result.status != 0 {
+            return AptListsFreshness.mentionsMissingPackage(result.output)
+                || AptListsFreshness.mentionsUnknownDependency(result.output)
+        }
+        let installs = operations.compactMap { operation -> String? in
+            if case .install(let package) = operation { return package }
+            return nil
+        }
+        guard !installs.isEmpty else { return false }
+        let plan = AptPlan.parse(result.output)
+        if plan.isEmpty {
+            return true
+        }
+        guard let store = sources?.store else { return false }
+        var offered: [String: String] = [:]
+        for package in installs {
+            let versions = ((try? await store.offers(of: package)) ?? []).map(\.version)
+            if let newest = versions.max(by: { DebianVersion($0) < DebianVersion($1) }) {
+                offered[package] = newest
+            }
+        }
+        return AptListsFreshness.installsOlder(plan, than: offered)
+    }
+
+    /// Runs apt-get update for the review, or waits for the one under way in
+    /// the background. Returns the helper's failure when apt could not run.
+    private func bringListsUpToDate() async -> RootHelper.Failure? {
+        phase = .preparing("Updating apt's package lists")
+        if let running = listsUpdate {
+            await running.value
+            return nil
+        }
+        listsUpdateDue = false
+        return await updateListsNow()
     }
 
     /// The review, or why apt cannot make the change.
@@ -408,6 +446,7 @@ final class QueueModel: ObservableObject {
             phase = .blocked(AptDiagnostics.diagnose(result.output), output: result.output)
         case .success(let result):
             reviewed = operations
+            reviewedGeneration = listsGeneration
             fromFiles = Set(operations.compactMap { operation in
                 if case .file(let package, _) = operation { return package }
                 return nil
@@ -468,9 +507,30 @@ final class QueueModel: ObservableObject {
             UIApplication.shared.isIdleTimerDisabled = false
         }
 
-        if let running = listsUpdate {
+        // An update under way could change what apt installs from sources.
+        if operations.contains(where: Self.comesFromSources), let running = listsUpdate {
             phase = .applying("Waiting for apt's package lists")
             await running.value
+        }
+        // apt read its lists again after the review, as the review no longer
+        // waits for an update under way: the change is made only if apt
+        // still works out the same one.
+        if listsGeneration != reviewedGeneration {
+            phase = .applying("Working out the changes")
+            let current = operations
+            let simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(current) }.value
+            let same: Bool
+            if case .success(let result) = simulation, result.status == 0 {
+                same = AptPlan.parse(result.output).changes == plan.changes
+            } else {
+                same = false
+            }
+            if !same {
+                show(simulation, operations: current,
+                     notes: ["apt read its package lists again while you reviewed, and the change is not the same any more. Nothing was installed yet; check it and confirm again."])
+                return
+            }
+            reviewedGeneration = listsGeneration
         }
 
         // apt checks signatures only when it really installs, not in the

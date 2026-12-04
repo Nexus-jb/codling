@@ -7,11 +7,14 @@ import Foundation
 /// answers from apt say that they are out of date after all.
 ///
 /// Codling brings apt's lists up to date in the background whenever it
-/// refreshes, adds or removes sources. A review uses them while they are
-/// younger than `window` and the sources are the same; otherwise, or when
-/// apt cannot find a package or download a file, it updates them first.
+/// refreshes, adds or removes sources. A review uses them as they are, and
+/// reads them again first only when they are older than `window` or the
+/// sources are not the same. Otherwise it reads them again only when apt's
+/// answer shows that they are out of date: apt does not know a package, would
+/// change nothing, installs an older version than Codling's index offers, or
+/// cannot download a file.
 public struct AptListsFreshness: Equatable {
-    public static let window: TimeInterval = 30 * 60
+    public static let window: TimeInterval = 24 * 60 * 60
 
     /// When apt-get update last finished, and the sources it read.
     public private(set) var updatedAt: Date?
@@ -41,6 +44,23 @@ public struct AptListsFreshness: Equatable {
         let signs = ["Unable to locate package", "has no installation candidate", "' was not found",
                      "Couldn't find any package"]
         return signs.contains { output.contains($0) }
+    }
+
+    /// apt cannot satisfy a dependency with what its lists offer: it does
+    /// not know the package, or knows only a version too old.
+    public static func mentionsUnknownDependency(_ output: String) -> Bool {
+        let signs = ["but it is not installable", " is to be installed"]
+        return output.contains("unmet dependencies") && signs.contains { output.contains($0) }
+    }
+
+    /// Whether apt would install, for one of these packages, a version older
+    /// than the newest one Codling's index offers (offered: package to
+    /// version), as when a source published it after apt read its lists.
+    public static func installsOlder(_ plan: AptPlan, than offered: [String: String]) -> Bool {
+        plan.changes.contains { change in
+            guard change.kind != .remove, let newest = offered[change.package] else { return false }
+            return DebianVersion(change.version) < DebianVersion(newest)
+        }
     }
 
     /// apt could not download a package, as when a source replaced the file
