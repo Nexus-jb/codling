@@ -65,6 +65,11 @@ final class DepictionValueTests: XCTestCase {
         XCTAssertEqual(DepictionAction.parse("zbra://packages/com.example.tweak", base: base), .package("com.example.tweak"))
         XCTAssertEqual(DepictionAction.parse("cydia://url/https://example.com/x", base: base), .web(URL(string: "https://example.com/x")!))
         XCTAssertEqual(DepictionAction.parse("mailto:dev@example.com", base: base), .system(URL(string: "mailto:dev@example.com")!))
+        // As a web depiction hands it over: a seller's mail button on Havoc.
+        XCTAssertEqual(DepictionAction.parse("mailto:dev@example.com?subject=CarBridge", base: base),
+                       .system(URL(string: "mailto:dev@example.com?subject=CarBridge")!))
+        XCTAssertEqual(DepictionAction.parse("tel:+15555550100", base: base), .system(URL(string: "tel:+15555550100")!))
+        XCTAssertNil(DepictionAction.parse("javascript:void(0)", base: base))
         XCTAssertNil(DepictionAction.parse("form-https://repo.example/support", base: base))
         XCTAssertNil(DepictionAction.parse("javascript:alert(1)", base: base))
         XCTAssertNil(DepictionAction.parse("sileo://source/https://repo.example", base: base))

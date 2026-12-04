@@ -239,7 +239,8 @@ struct PackageView: View {
         if let webPage, !webFailed {
             ZStack(alignment: .top) {
                 WebDepictionView(url: webPage, height: $webHeight, state: $webLoad, reload: webReload) { url in
-                    router.perform(.web(url))
+                    // Mail, telephone and package links are not web pages.
+                    router.open(url, base: webPage)
                 }
                 .frame(height: max(webHeight, 1))
                 .opacity(webLoad == .loaded ? 1 : 0)
