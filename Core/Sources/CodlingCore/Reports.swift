@@ -95,7 +95,7 @@ public enum Reports {
 
         /// The report for a crash from Burrow's crash log. id is the SHA-256
         /// of the incident identifier, in hex, which the app computes. Nil
-        /// unless the crash has a tweak to blame from a known package and
+        /// unless the crash has a suspect from a known package and
         /// version.
         public init?(crash: BurrowState.Crash, id: String, architecture: String, device: Device) {
             guard let tweak = crash.tweak, let package = crash.package, let identifier = package.package,

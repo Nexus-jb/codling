@@ -29,8 +29,8 @@ public struct BurrowState: Decodable, Equatable {
     public var disabledInProcesses: [String: [String]]
     public var tweaks: [Tweak]
     public var events: [Event]
-    /// The newest crashes with a tweak to blame, newest first. Older Burrow
-    /// builds do not give them.
+    /// The newest crashes with a suspect, newest first. Older Burrow builds
+    /// do not give them.
     public var crashes: [Crash]?
 
     /// The crash log, empty when Burrow does not give it.
@@ -73,7 +73,8 @@ public struct BurrowState: Decodable, Equatable {
         public var date: Date?
         public var process: String?
         public var bundleIdentifier: String?
-        /// The tweak to blame.
+        /// The suspect: the tweak the crash happened in. Where it crashed,
+        /// not proof that it caused the crash.
         public var tweak: String?
         /// Every tweak loaded in the process.
         public var tweaks: [String]
@@ -90,8 +91,14 @@ public struct BurrowState: Decodable, Equatable {
             incident ?? [process, tweak, date.map { String($0.timeIntervalSince1970) }].compactMap { $0 }.joined(separator: " ")
         }
 
-        /// The package that installed the tweak to blame.
+        /// The package that installed the suspect.
         public var package: Package? { tweak.flatMap { packages[$0] } }
+
+        /// The process, as Burrow's Safe Mode names it.
+        public var processKey: String? { bundleIdentifier ?? process }
+
+        /// The other tweaks that were loaded, sorted.
+        public var otherTweaks: [String] { tweaks.filter { $0 != tweak }.sorted() }
     }
 
     public struct WentBack: Decodable, Equatable {
@@ -136,6 +143,13 @@ public struct BurrowState: Decodable, Equatable {
         public var action: String
         /// One line for people, written by Burrow.
         public var text: String
+        /// The package Safe Mode turned off, when Burrow knows it. Older
+        /// Burrow builds do not give it.
+        public var package: String?
+        /// The tweak the repeated crash pointed to, the same for every tweak
+        /// of a package turned off together. Older Burrow builds do not give
+        /// it.
+        public var suspect: String?
     }
 
     /// Reads `burrowctl json`.
@@ -251,6 +265,60 @@ public struct BurrowState: Decodable, Equatable {
             }
             return seen.insert(event.tweak + "\u{0}" + event.process).inserted
         }
+    }
+
+    /// How many crashes in the crash log point to the same suspect in the
+    /// same process as this one, this one included.
+    public func repeats(of crash: Crash) -> Int {
+        guard let tweak = crash.tweak else { return 0 }
+        return crashLog.filter { $0.tweak == tweak && $0.processKey == crash.processKey }.count
+    }
+
+    /// The crashes whose reports may go to a developer: only a crash that
+    /// came back, since one crash does not show that its suspect caused it.
+    public static let reportableRepeats = 3
+
+    public var reportableCrashes: [Crash] {
+        crashLog.filter { repeats(of: $0) >= Self.reportableRepeats }
+    }
+
+    /// What Safe Mode turned off in one process at one time: a package's
+    /// tweaks, a tweak no package installed, or every tweak.
+    public struct SafeModeGroup: Identifiable, Equatable {
+        public var id: String
+        public var process: String
+        /// The package, when it is known.
+        public var package: String?
+        /// The tweaks still off, sorted; "*" for every tweak.
+        public var tweaks: [String]
+        /// The suspect's event, or the newest one.
+        public var event: Event
+
+        public var everyTweak: Bool { tweaks == [BurrowState.everyTweak] }
+    }
+
+    /// What Safe Mode turned off, still off and installed, by package and
+    /// process, newest first.
+    public var turnedOffBySafeModeGroups: [SafeModeGroup] {
+        var groups: [SafeModeGroup] = []
+        var index: [String: Int] = [:]
+        for event in turnedOffBySafeMode {
+            let package = event.tweak == Self.everyTweak ? nil
+                : event.package ?? tweaks.first { $0.name == event.tweak }?.package
+            let key = event.process + "\u{0}" + (package ?? "tweak:" + event.tweak)
+            if let at = index[key] {
+                groups[at].tweaks.append(event.tweak)
+                groups[at].tweaks.sort()
+                if event.suspect == event.tweak {
+                    groups[at].event = event
+                }
+            } else {
+                index[key] = groups.count
+                groups.append(SafeModeGroup(id: key, process: event.process, package: package, tweaks: [event.tweak],
+                                            event: event))
+            }
+        }
+        return groups
     }
 
     /// The tweak to remove for what Safe Mode turned off, with the package

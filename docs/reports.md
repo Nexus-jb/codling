@@ -4,15 +4,22 @@ Codling can send two kinds of reports to the repository a package came
 from, so that the package's developer learns what breaks on devices they do
 not have:
 
-- a **crash report**, when a process crashed and Burrow's crash log blames
-  one of the package's tweaks;
+- a **crash report**, when a process crashed again and again and Burrow's
+  crash log names one of the package's tweaks as the suspect;
 - an **install result**, saying whether installing or upgrading the package
   worked.
 
 Both leave the device only with the user's consent. Codling sends a crash
 report after the user has seen it on the Burrow screen and tapped **Send**,
 or, if they turned on **Always Send** for that repository, the next time
-Codling opens after Burrow records a new crash of one of its tweaks. It sends
+Codling opens after Burrow records a new crash of one of its tweaks.
+
+A suspect is the tweak the crash happened in, which is not always the tweak
+that caused it: tweaks change the same code, and one can crash in code
+another changed. So Codling offers to send a crash only when Burrow's crash
+log holds at least 3 crashes of the same process pointing to the same
+tweak, the one sent included, and never presents the suspect as the cause.
+Each report lists the other tweaks that were loaded. It sends
 install results only while the user has **Share Install Results** on, in
 System. Both are off until the user acts.
 
@@ -90,8 +97,8 @@ they can send it again; it does not send an install result twice.
 | `format` | 1. A later format may add fields; read the ones you know. |
 | `id` | SHA-256, in hex, of the crash report's incident identifier. The same crash sent twice has the same `id`; the incident identifier itself is not sent. |
 | `date` | When the process crashed, in UTC. |
-| `package`, `version`, `architecture` | The package that installed the tweak to blame, as dpkg lists it. |
-| `tweak` | The tweak to blame: the name of its library, without `.dylib`. |
+| `package`, `version`, `architecture` | The package that installed the suspect, as dpkg lists it. |
+| `tweak` | The suspect, the tweak the crash happened in: the name of its library, without `.dylib`. Not proof that it caused the crash. |
 | `process` | The crashed process's bundle identifier, or its executable's name when it has none. |
 | `reason` | Burrow's one line about the crash. |
 | `exception` | The exception type, signal and subtype from the crash report, and for an uncaught Objective-C exception its name and message (at most 300 characters). Missing parts are `null`. |
