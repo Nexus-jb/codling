@@ -2,7 +2,9 @@
 
 A modern, open-source package manager for jailbroken iOS.
 
-> **Status: early development.** Codling is not ready for everyday use yet.
+> **Status: release candidates.** Version 0.1.0 release candidates run on the
+> devices listed under [Supported jailbreaks](#supported-jailbreaks), and are
+> on the [Releases](https://github.com/Nexus-jb/codling/releases) page.
 > Version 1.0 will follow a closed and a public beta. To apply for the closed
 > beta, join the [Codling Beta Discord server](https://discord.gg/Q6cNndxacQ)
 > and post in #apply.
@@ -22,16 +24,20 @@ works on real devices.
 
 - **Undo.** Codling records your package state before every change, so one tap
   takes you back to how things were.
-- **Smart Safe Mode, with Burrow.** When a tweak crashes SpringBoard, only that
-  tweak is turned off, and Codling tells you which one and why.
+- **Smart Safe Mode, with Burrow.** When a tweak crashes SpringBoard or an
+  app, only that tweak is turned off, only in that process, and Codling tells
+  you which one and why. Turn Back On puts it back.
 - **Compatibility first.** Before you install anything, Codling tells you
   whether it supports your iOS version and your jailbreak.
 
 ### Tell developers what is happening
 
-- **Crash reports, only with your consent.** A crash caused by a tweak can be
-  sent to its developer, grouped with similar crashes. Nothing leaves your
-  device unless you allow it.
+- **Crash reports, only with your consent.** The Burrow screen lists the
+  crashes Burrow blames on a tweak. Send to Developer shows exactly what
+  goes to the tweak's source before it is sent, and only sources that take
+  reports receive them. Share sends a report anywhere you choose. Share Install Results, off until you turn it on,
+  tells sources whether their packages installed.
+  [docs/reports.md](docs/reports.md) describes the format.
 - **Real-world compatibility data** for each iOS version and jailbreak, opt-in
   and anonymous.
 - **Piracy warnings** for sources known to redistribute paid packages.
@@ -43,14 +49,16 @@ works on real devices.
   exists, instead of raw APT output.
 - **Essentials on the first launch.** Codling queues the packages a new
   jailbreak usually needs and the device lacks: Burrow, PreferenceLoader,
-  AltList, Cephei and libSandy. You review them and take off any you do not
-  want before anything is installed.
-- **Crash reports, only with your consent.** The Burrow screen lists the
-  crashes Burrow blames on a tweak. Send to Developer shows exactly what
-  goes to the tweak's source before it is sent, and only sources that take
-  reports receive them. Share sends a report anywhere you choose. Share Install Results, off until you turn it on,
-  tells sources whether their packages installed.
-  [docs/reports.md](docs/reports.md) describes the format.
+  AltList, Cephei and libSandy, each when one of your sources offers it. You
+  review them and take off any you do not want before anything is
+  installed.
+- **Rootless packages on RootHide.** On RootHide, a package published only
+  for rootless shows a Convert button: Codling downloads it, paid ones from
+  your account included, and hands it to RootHide Patcher; share the
+  converted file back to Codling to install it.
+- **Updates as apt sees them.** Codling offers as an update only the version
+  apt would install, following the priorities apt gives your sources, such
+  as the jailbreak's own Procursus source over any other.
 - **Add to Codling buttons.** A repository's page can link to
   `codling://source/` with its address, and Codling asks before adding it.
   `codling://package/` opens a package's page.
@@ -82,6 +90,14 @@ explains what Codling reads from it and what to publish.
 | roothide | `iphoneos-arm64e`    | Dopamine (RootHide)                  |
 
 iOS 15 and later. Rootful jailbreaks are not planned for 1.0.
+
+The release candidates are tested on these devices:
+
+| Device                | Chip | iOS           | Jailbreak             |
+| --------------------- | ---- | ------------- | --------------------- |
+| iPhone XS Max         | A12  | 18.1.1        | RootHide              |
+| iPhone 14 Pro Max     | A16  | 16.3.1        | Dopamine (rootless)   |
+| iPad (8th generation) | A12  | iPadOS 17.5.1 | Dopamine 3 (rootless) |
 
 Devices with an Apple A12 chip or newer: iPhone XS, iPhone XR and later,
 and the iPads with an A12 chip or newer. The package refuses to install on
