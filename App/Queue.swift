@@ -128,6 +128,8 @@ final class QueueModel: ObservableObject {
     private var listsUpdateDue = false
     /// What the last apt-get update said about sources it could not read.
     private var listsWarnings: [AptDiagnosis] = []
+    /// What apt-get update printed when it did not finish cleanly.
+    private var listsOutput = ""
     /// Whether the last apt-get update read nothing, because another apt-get
     /// held apt's lock.
     private var listsLocked: Bool { listsWarnings.contains { $0.id == "lock-held" } }
@@ -294,6 +296,7 @@ final class QueueModel: ObservableObject {
             return failure
         case .success(let result):
             listsWarnings = result.status == 0 ? [] : AptDiagnostics.diagnose(result.output)
+            listsOutput = result.status == 0 ? "" : result.output
             if listsLocked {
                 return nil
             }
@@ -334,6 +337,10 @@ final class QueueModel: ObservableObject {
             }
             updated = true
         }
+        // When a refresh in this review could not reach the servers, apt's
+        // answer is explained by that (AptDiagnostics.afterRefresh).
+        var refreshed: [AptDiagnosis] = updated ? listsWarnings : []
+        var refreshOutput = updated ? listsOutput : ""
         // Bought packages come from their provider's single-use address,
         // after apt's lists are fresh, as the helper checks each download
         // against the hash they list.
@@ -357,6 +364,8 @@ final class QueueModel: ObservableObject {
                         throw PaymentProvider.Failure(message: failure.message)
                     }
                     updated = true
+                    refreshed = listsWarnings
+                    refreshOutput = listsOutput
                     phase = .preparing("Downloading \(item.name) from \(purchase.providerName)")
                     try await accounts.fetch(package: package, name: item.name, request: purchase)
                 }
@@ -377,10 +386,13 @@ final class QueueModel: ObservableObject {
                 phase = .blocked([], output: failure.message)
                 return
             }
+            refreshed = listsWarnings
+            refreshOutput = listsOutput
             phase = .preparing("Working out the changes")
             simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(planned) }.value
         }
-        show(simulation, operations: planned, notes: undoing == nil ? [] : undoNotes)
+        show(simulation, operations: planned, notes: undoing == nil ? [] : undoNotes, refresh: refreshed,
+             refreshOutput: refreshOutput)
     }
 
     /// Whether apt needs its lists of what sources offer for the operation.
@@ -438,12 +450,16 @@ final class QueueModel: ObservableObject {
 
     /// The review, or why apt cannot make the change.
     private func show(_ simulation: Result<RootHelper.CommandResult, RootHelper.Failure>, operations: [PackageOperation],
-                      notes: [String]) {
+                      notes: [String], refresh: [AptDiagnosis] = [], refreshOutput: String = "") {
         switch simulation {
         case .failure(let failure):
             phase = .blocked([], output: failure.message)
         case .success(let result) where result.status != 0:
-            phase = .blocked(AptDiagnostics.diagnose(result.output), output: result.output)
+            let found = AptDiagnostics.diagnose(result.output)
+            let diagnoses = AptDiagnostics.afterRefresh(found, refresh: refresh)
+            // When the refresh explains it, what apt said shows the refresh too.
+            let output = diagnoses == found ? result.output : refreshOutput + "\n" + result.output
+            phase = .blocked(diagnoses, output: output)
         case .success(let result):
             reviewed = operations
             reviewedGeneration = listsGeneration

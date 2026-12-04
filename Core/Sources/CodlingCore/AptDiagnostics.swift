@@ -53,6 +53,24 @@ public enum AptDiagnostics {
         return found
     }
 
+    /// Why apt cannot make a change right after a refresh of its lists. When
+    /// the refresh could not reach the sources' servers, a package apt does
+    /// not know, or one it cannot install, is most likely on a source it
+    /// could not read: the connection problem comes first, and "not found"
+    /// and its advice to refresh, which cannot work offline, are left out.
+    public static func afterRefresh(_ diagnoses: [AptDiagnosis], refresh: [AptDiagnosis]) -> [AptDiagnosis] {
+        let unreachable = refresh.filter { unreachableIDs.contains($0.id) }
+        guard !unreachable.isEmpty, diagnoses.contains(where: { staleListIDs.contains($0.id) }) else {
+            return diagnoses
+        }
+        return unreachable + diagnoses.filter { !staleListIDs.contains($0.id) }
+    }
+
+    /// Problems that keep apt from reading a source's lists.
+    static let unreachableIDs: Set<String> = ["no-network", "stopped-waiting", "untrusted-certificate"]
+    /// Problems that lists older than the sources explain.
+    static let staleListIDs: Set<String> = ["unknown-package", "unmet-dependencies"]
+
     /// The parts of dpkg --audit output that are real problems.
     ///
     /// dpkg --audit prints sections: a header, which may wrap, then the
