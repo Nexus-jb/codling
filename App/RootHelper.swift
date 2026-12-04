@@ -96,6 +96,12 @@ enum RootHelper {
         run(["update-lists"], timeoutMilliseconds: 600_000).flatMap { decode(CommandResult.self, from: $0) }
     }
 
+    /// apt-cache policy: the priority apt gives each source and the
+    /// versions pinned for packages (AptPins). Changes nothing.
+    static func pins() -> Result<CommandResult, Failure> {
+        run(["pins"], timeoutMilliseconds: 60_000).flatMap { decode(CommandResult.self, from: $0) }
+    }
+
     /// Asks apt what the operations would do; changes nothing.
     static func simulate(_ operations: [PackageOperation]) -> Result<CommandResult, Failure> {
         guard let arguments = arguments(for: operations) else {

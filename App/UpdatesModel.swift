@@ -3,8 +3,9 @@
 import SwiftUI
 import UserNotifications
 
-/// The newer versions the sources offer of installed packages, for the
-/// Installed tab, its badge and the number on Codling's icon.
+/// The newer versions the sources offer of installed packages that apt
+/// would install, for the Installed tab, its badge and the number on
+/// Codling's icon.
 @MainActor
 final class UpdatesModel: ObservableObject {
     @Published private(set) var updates: [PackageSummary] = []
@@ -13,12 +14,23 @@ final class UpdatesModel: ObservableObject {
     /// installed packages, and shows their number on Codling's icon.
     /// architecture is the device's: on RootHide, a rootless build counts
     /// as an update only as RootlessConversion.offersForUpdates says.
+    /// apt's priorities are asked for each time, as apt reads its lists and
+    /// sources again in the background. If apt cannot answer, every source
+    /// counts as unpinned.
     func refresh(store: IndexStore?, installed: [String: String], architecture: String) async {
         if let store, !installed.isEmpty {
             let offers = (try? await store.offers(ofAny: Array(installed.keys))) ?? []
+            let pins: AptPins
+            if case .success(let result) = await Task.detached(priority: .utility, operation: { RootHelper.pins() }).value,
+               result.status == 0 {
+                pins = AptPins.parse(result.output)
+            } else {
+                pins = AptPins()
+            }
             updates = AvailableUpdates.find(installed: installed,
                                             offers: RootlessConversion.offersForUpdates(offers, installed: installed,
-                                                                                         on: architecture))
+                                                                                         on: architecture),
+                                            pins: pins)
         } else {
             updates = []
         }
