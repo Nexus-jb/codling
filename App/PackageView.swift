@@ -406,6 +406,7 @@ private struct PackageActions: View {
     @EnvironmentObject private var queue: QueueModel
     @EnvironmentObject private var accounts: PaymentAccounts
     @EnvironmentObject private var sources: SourcesModel
+    @EnvironmentObject private var updates: UpdatesModel
     @State private var offer: PaidOffer = .loading
     @State private var buying = false
     /// The button whose edge the light runs around once, after a tap that
@@ -438,12 +439,17 @@ private struct PackageActions: View {
 
     var body: some View {
         let installedVersion = installed.version(of: identifier)
-        let upgradable = installedVersion.flatMap { current in
+        let newer = installedVersion.flatMap { current in
             available.map {
                 converting ? RootlessConversion.isNewer($0, thanInstalled: current)
                     : DebianVersion($0) > DebianVersion(current)
             }
         } ?? false
+        // apt installs the version it prefers (AptPins), which the updates
+        // list follows: a newer version from a source apt ranks lower is no
+        // update.
+        let upgradable = newer && (converting || updates.offersUpdate(of: identifier))
+        let keptByApt = newer && !upgradable
         VStack(alignment: .leading, spacing: 8) {
             if let queued = queue.operation(for: identifier), lit == nil {
                 HStack {
@@ -489,6 +495,12 @@ private struct PackageActions: View {
                         }
                         action("REMOVE", .remove(identifier), destructive: true)
                     }
+                }
+                if keptByApt {
+                    Text("apt keeps the version installed: another of your sources offers this package and apt ranks it higher, as Procursus is for the jailbreak's own packages.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if converting && available != nil && (installedVersion == nil || upgradable) {
                     Text(conversionNote)
