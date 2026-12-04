@@ -219,6 +219,22 @@ final class AptDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testAMissingPackageAfterARefreshOffline() {
+        // On the iPhone 14 Pro Max in Airplane Mode, apt-get update could not
+        // reach any source, then apt did not know the package.
+        let refresh = AptDiagnostics.diagnose("Err:3 https://repo.example ./ InRelease  Temporary failure resolving 'repo.example'")
+        let missing = AptDiagnostics.diagnose("E: Unable to locate package com.ichitaso.fakeclockup")
+        XCTAssertEqual(AptDiagnostics.afterRefresh(missing, refresh: refresh).map(\.id), ["no-network"])
+        // A refresh that reached every server changes nothing.
+        XCTAssertEqual(AptDiagnostics.afterRefresh(missing, refresh: []).map(\.id), ["unknown-package"])
+        // Nor does a connection problem when the package was not missing.
+        let lock = AptDiagnostics.diagnose("E: Could not get lock /var/jb/var/lib/dpkg/lock-frontend. It is held by process 412 (Sileo)")
+        XCTAssertEqual(AptDiagnostics.afterRefresh(lock, refresh: refresh).map(\.id), ["lock-held"])
+        // Other problems stay, after the connection.
+        let both = AptDiagnostics.diagnose("E: Unable to locate package com.example.a\nE: You don't have enough free space in /var/jb/var/cache/apt/archives/.")
+        XCTAssertEqual(AptDiagnostics.afterRefresh(both, refresh: refresh).map(\.id), ["no-network", "disk-full"])
+    }
+
     func testDetailsFromTheLine() {
         let conflict = AptDiagnostics.diagnose("trying to overwrite '/a/b', which is also in package com.example.a 1.0")[0]
         XCTAssertTrue(conflict.explanation.contains("/a/b"))
