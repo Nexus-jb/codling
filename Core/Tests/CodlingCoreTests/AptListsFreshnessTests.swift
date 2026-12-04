@@ -45,6 +45,42 @@ final class AptListsFreshnessTests: XCTestCase {
         XCTAssertFalse(AptListsFreshness.mentionsFailedDownload("dpkg: error processing archive"))
     }
 
+    func testUnknownDependency() {
+        let older = """
+            The following packages have unmet dependencies:
+             com.example.tweak : Depends: com.example.lib (>= 2.0) but 1.0 is to be installed
+            E: Unable to correct problems, you have held broken packages.
+            """
+        XCTAssertTrue(AptListsFreshness.mentionsUnknownDependency(older))
+        XCTAssertTrue(AptListsFreshness.mentionsUnknownDependency("""
+            The following packages have unmet dependencies:
+             com.example.tweak : Depends: com.example.new but it is not installable
+            """))
+        // A conflict is no sign of lists out of date.
+        XCTAssertFalse(AptListsFreshness.mentionsUnknownDependency("""
+            The following packages have unmet dependencies:
+             com.example.tweak : Conflicts: com.example.other but 1.0 is installed
+            """))
+        XCTAssertFalse(AptListsFreshness.mentionsUnknownDependency("E: dpkg was interrupted"))
+    }
+
+    // apt's lists know an older version than Codling's index.
+    func testInstallsOlder() {
+        let plan = AptPlan.parse("""
+            Inst com.example.tweak [1.0] (1.2 Example Repo:./ [iphoneos-arm64]) []
+            Inst com.example.lib (2.0 Example Repo:./ [iphoneos-arm64])
+            Conf com.example.lib (2.0 Example Repo:./ [iphoneos-arm64])
+            Conf com.example.tweak (1.2 Example Repo:./ [iphoneos-arm64])
+            """)
+        XCTAssertTrue(AptListsFreshness.installsOlder(plan, than: ["com.example.tweak": "1.3"]))
+        XCTAssertTrue(AptListsFreshness.installsOlder(plan, than: ["com.example.tweak": "1:1.0"]))
+        XCTAssertFalse(AptListsFreshness.installsOlder(plan, than: ["com.example.tweak": "1.2"]))
+        XCTAssertFalse(AptListsFreshness.installsOlder(plan, than: ["com.example.tweak": "1.1"]))
+        // Only the packages Codling's index was asked about count.
+        XCTAssertFalse(AptListsFreshness.installsOlder(plan, than: [:]))
+        XCTAssertFalse(AptListsFreshness.installsOlder(plan, than: ["com.example.other": "9.0"]))
+    }
+
     // A server that cannot be reached or trusted is no sign of lists out of
     // date.
     func testConnectionFailure() {
