@@ -326,8 +326,9 @@ struct CrashLogCard: View {
                     .textSelection(.enabled)
                     .lineLimit(growing: 3)
             }
-            if !crash.otherTweaks.isEmpty {
-                Text("Also loaded: " + crash.otherTweaks.joined(separator: ", "))
+            let others = state.otherTweaks(loadingInto: crash)
+            if !others.isEmpty {
+                Text("Also loaded: " + others.joined(separator: ", "))
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .lineLimit(growing: 3)
