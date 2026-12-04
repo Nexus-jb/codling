@@ -2,27 +2,54 @@
 
 import Foundation
 
-/// The installed packages that a source offers in a newer version.
+/// Which installed packages the sources offer newer versions of.
 public enum AvailableUpdates {
-    /// For each installed package, the newest offer newer than what is
-    /// installed, sorted by name. When sources offer the same newest
-    /// version, the first by source address is taken, so that no source is
-    /// preferred for any other reason.
-    public static func find(installed: [String: String], offers: [PackageSummary]) -> [PackageSummary] {
-        var best: [String: PackageSummary] = [:]
-        for offer in offers {
-            guard let current = installed[offer.package],
-                  DebianVersion(offer.version) > DebianVersion(current) else {
-                continue
+    /// For each installed package, the version apt would install when asked
+    /// for it, when that is newer than what is installed; sorted by name.
+    ///
+    /// apt takes the version with the highest priority (AptPins), and of
+    /// those the newest. A version older than the one installed counts only
+    /// at a priority of 1000 or more, and a negative priority never counts.
+    /// The version installed takes the highest priority of the sources that
+    /// offer it, and at least AptPins.installedPriority. When sources offer
+    /// the chosen version at the same priority, the first by source address
+    /// is taken, so that no source is preferred for any other reason.
+    public static func find(installed: [String: String], offers: [PackageSummary],
+                            pins: AptPins = AptPins()) -> [PackageSummary] {
+        var byPackage: [String: [PackageSummary]] = [:]
+        for offer in offers where installed[offer.package] != nil {
+            byPackage[offer.package, default: []].append(offer)
+        }
+        var updates: [PackageSummary] = []
+        for (package, packageOffers) in byPackage {
+            guard let current = installed[package] else { continue }
+            let currentVersion = DebianVersion(current)
+            func priority(_ offer: PackageSummary) -> Int {
+                pins.priority(package: package, version: offer.version, source: offer.source)
             }
-            if let chosen = best[offer.package] {
-                let order = DebianVersion.compare(DebianVersion(offer.version), DebianVersion(chosen.version))
-                if order < 0 || (order == 0 && offer.source >= chosen.source) {
+            let installedPriority = packageOffers
+                .filter { DebianVersion($0.version) == currentVersion }
+                .map(priority)
+                .reduce(AptPins.installedPriority, max)
+            var best: (version: DebianVersion, priority: Int, offer: PackageSummary?) =
+                (currentVersion, installedPriority, nil)
+            for offer in packageOffers {
+                let version = DebianVersion(offer.version)
+                let rank = priority(offer)
+                guard rank >= 0, version != currentVersion, version > currentVersion || rank >= 1000 else {
                     continue
                 }
+                let order = DebianVersion.compare(version, best.version)
+                let better = rank > best.priority || (rank == best.priority && order > 0)
+                    || (rank == best.priority && order == 0 && best.offer.map { offer.source < $0.source } == true)
+                if better {
+                    best = (version, rank, offer)
+                }
             }
-            best[offer.package] = offer
+            if let offer = best.offer, best.version > currentVersion {
+                updates.append(offer)
+            }
         }
-        return best.values.sorted(by: PackageCatalog.byName)
+        return updates.sorted(by: PackageCatalog.byName)
     }
 }

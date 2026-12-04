@@ -26,6 +26,12 @@
 //                          installing them. It is stopped after five
 //                          minutes: a server that stalls must not keep
 //                          apt's lock.
+//   codling-helper pins
+//                          runs apt-cache policy, which prints the priority
+//                          apt gives each source and the packages pinned to
+//                          a version, so that Codling offers as updates only
+//                          the versions apt would install. It changes
+//                          nothing and takes no arguments.
 //   codling-helper simulate OPERATION...
 //                          runs apt-get install -s, which works out what a
 //                          change would do and changes nothing. An operation
@@ -948,6 +954,15 @@ static int update_lists(void) {
                                 "-o", "Acquire::http::Timeout=" apt_timeout, "-o", "Acquire::https::Timeout=" apt_timeout,
                                 NULL };
     run_and_report_within(root, "/usr/bin/apt-get", apt, update_time_limit);
+    putchar('\n');
+    return 0;
+}
+
+static int pins(void) {
+    char root[PATH_MAX];
+    require_root(root);
+    const char *const apt[] = { "apt-cache", "policy", NULL };
+    run_and_report(root, "/usr/bin/apt-cache", apt);
     putchar('\n');
     return 0;
 }
@@ -1937,6 +1952,9 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "update-lists") == 0) {
         return update_lists();
     }
+    if (argc == 2 && strcmp(argv[1], "pins") == 0) {
+        return pins();
+    }
     if (argc >= 2 && strcmp(argv[1], "simulate") == 0) {
         return simulate(argc - 2, argv + 2);
     }
@@ -1976,7 +1994,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "burrow-clear-crashes") == 0) {
         return burrow_clear_crashes();
     }
-    fputs("usage: codling-helper check | audit | configure-pending | update-lists | simulate OPERATION... |\n"
+    fputs("usage: codling-helper check | audit | configure-pending | update-lists | pins | simulate OPERATION... |\n"
           "       apply [--trust-unsigned] [--allow-removals] OPERATION... |\n"
           "       download [--trust-unsigned] [--allow-removals] OPERATION... | respring | backup PACKAGE... |\n"
           "       add-source URI | remove-source URI | take-purchase PACKAGE VERSION | take-file TOKEN |\n"
