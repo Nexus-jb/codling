@@ -37,6 +37,12 @@ final class UpdatesModel: ObservableObject {
         await showOnIcon(updates.count)
     }
 
+    /// Whether apt would install a newer version of the package than the
+    /// one installed.
+    func offersUpdate(of package: String) -> Bool {
+        updates.contains { $0.package == package }
+    }
+
     private static let askedKey = "AskedToBadgeIcon"
 
     /// iOS shows a number on an app's icon only with the user's permission,
