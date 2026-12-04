@@ -98,6 +98,19 @@ final class AvailableUpdatesTests: XCTestCase {
         XCTAssertEqual(found.map(\.version), ["1.1"])
     }
 
+    // With BigBoss's 2.2.8 installed over Procursus's 2.2.6-1, apt keeps
+    // 2.2.8 although Procursus is pinned at 1001 ("preferenceloader is
+    // already the newest version (2.2.8)"), and takes a newer BigBoss
+    // version as an update.
+    func testAnOlderPinnedVersionDoesNotHideAnUpdate() {
+        let pins = AptPins.parse(policy)
+        let offers = [offer(procursus, "preferenceloader", "2.2.6-1"), offer(bigBoss, "preferenceloader", "2.2.8"),
+                      offer(bigBoss, "preferenceloader", "2.2.9")]
+        XCTAssertEqual(AvailableUpdates.find(installed: ["preferenceloader": "2.2.8"], offers: offers, pins: pins)
+                        .map(\.version), ["2.2.9"])
+        XCTAssertTrue(AvailableUpdates.find(installed: ["preferenceloader": "2.2.9"], offers: offers, pins: pins).isEmpty)
+    }
+
     // A version older than the installed one is never offered as an update,
     // even pinned at 1000 or more.
     func testNoDowngrades() {

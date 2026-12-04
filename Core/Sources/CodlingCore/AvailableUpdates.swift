@@ -7,13 +7,15 @@ public enum AvailableUpdates {
     /// For each installed package, the version apt would install when asked
     /// for it, when that is newer than what is installed; sorted by name.
     ///
-    /// apt takes the version with the highest priority (AptPins), and of
-    /// those the newest. A version older than the one installed counts only
-    /// at a priority of 1000 or more, and a negative priority never counts.
-    /// The version installed takes the highest priority of the sources that
-    /// offer it, and at least AptPins.installedPriority. When sources offer
-    /// the chosen version at the same priority, the first by source address
-    /// is taken, so that no source is preferred for any other reason.
+    /// apt takes, of the version installed and the newer ones, the version
+    /// with the highest priority (AptPins), and of those the newest. It does
+    /// not go back to an older version, even one pinned higher, as when
+    /// BigBoss's PreferenceLoader 2.2.8 was installed over Procursus's
+    /// 2.2.6-1 at 1001. A negative priority never counts. The version
+    /// installed takes the highest priority of the sources that offer it, and
+    /// at least AptPins.installedPriority. When sources offer the chosen
+    /// version at the same priority, the first by source address is taken, so
+    /// that no source is preferred for any other reason.
     public static func find(installed: [String: String], offers: [PackageSummary],
                             pins: AptPins = AptPins()) -> [PackageSummary] {
         var byPackage: [String: [PackageSummary]] = [:]
@@ -36,7 +38,7 @@ public enum AvailableUpdates {
             for offer in packageOffers {
                 let version = DebianVersion(offer.version)
                 let rank = priority(offer)
-                guard rank >= 0, version != currentVersion, version > currentVersion || rank >= 1000 else {
+                guard rank >= 0, version > currentVersion else {
                     continue
                 }
                 let order = DebianVersion.compare(version, best.version)
