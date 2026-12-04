@@ -128,7 +128,10 @@ final class QueueModel: ObservableObject {
     private var listsUpdateDue = false
     /// What the last apt-get update said about sources it could not read.
     private var listsWarnings: [AptDiagnosis] = []
-    /// What apt-get update printed when it did not finish cleanly.
+    /// What the last apt-get update reported, even when it exited 0: apt
+    /// only warns when it cannot reach a source, and exits 0.
+    private var listsProblems: [AptDiagnosis] = []
+    /// What that apt-get update printed, when it reported a problem.
     private var listsOutput = ""
     /// Whether the last apt-get update read nothing, because another apt-get
     /// held apt's lock.
@@ -296,7 +299,8 @@ final class QueueModel: ObservableObject {
             return failure
         case .success(let result):
             listsWarnings = result.status == 0 ? [] : AptDiagnostics.diagnose(result.output)
-            listsOutput = result.status == 0 ? "" : result.output
+            listsProblems = AptDiagnostics.diagnose(result.output)
+            listsOutput = listsProblems.isEmpty ? "" : result.output
             if listsLocked {
                 return nil
             }
@@ -339,7 +343,7 @@ final class QueueModel: ObservableObject {
         }
         // When a refresh in this review could not reach the servers, apt's
         // answer is explained by that (AptDiagnostics.afterRefresh).
-        var refreshed: [AptDiagnosis] = updated ? listsWarnings : []
+        var refreshed: [AptDiagnosis] = updated ? listsProblems : []
         var refreshOutput = updated ? listsOutput : ""
         // Bought packages come from their provider's single-use address,
         // after apt's lists are fresh, as the helper checks each download
@@ -364,7 +368,7 @@ final class QueueModel: ObservableObject {
                         throw PaymentProvider.Failure(message: failure.message)
                     }
                     updated = true
-                    refreshed = listsWarnings
+                    refreshed = listsProblems
                     refreshOutput = listsOutput
                     phase = .preparing("Downloading \(item.name) from \(purchase.providerName)")
                     try await accounts.fetch(package: package, name: item.name, request: purchase)
@@ -386,7 +390,7 @@ final class QueueModel: ObservableObject {
                 phase = .blocked([], output: failure.message)
                 return
             }
-            refreshed = listsWarnings
+            refreshed = listsProblems
             refreshOutput = listsOutput
             phase = .preparing("Working out the changes")
             simulation = await Task.detached(priority: .userInitiated) { RootHelper.simulate(planned) }.value
