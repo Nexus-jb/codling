@@ -78,7 +78,7 @@ regard to case.
 
 | Field | What Codling does with it |
 | --- | --- |
-| `Package`, `Version` | Required. A stanza without them is skipped. |
+| `Package`, `Version` | Required. A stanza without them is skipped. A stanza apt cannot read, one with no `Package` field or with a line that is not a field, is also left out of apt's copy of the index: apt stops for every source at one such stanza. The user is told how many were left out. |
 | `Architecture` | See above. |
 | `Name` | The name shown. Without it, the package identifier. |
 | `Description` | The first line is the summary under the name. The whole description is on the package page when there is no depiction, or when it cannot load. |

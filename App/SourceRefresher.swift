@@ -57,6 +57,16 @@ struct SourceRefresher {
         "convertible \(architecture)"
     }
 
+    /// The line that marks stored index digests as read with the entries
+    /// apt cannot read left out (AptIndexCheck), so that an index saved
+    /// before that is read and saved again.
+    static let aptCheckMark = "apt-checked 1"
+
+    static func unreadableWarning(_ count: Int, path: String) -> String {
+        let entries = count == 1 ? "1 entry" : "\(count) entries"
+        return "apt cannot read \(entries) in this source's index (\(path)), such as one with no Package field. Codling left them out, so that apt keeps working for every source."
+    }
+
     /// The most a package index may grow to once decompressed.
     static let indexLimit = 512 << 20
 
@@ -101,7 +111,8 @@ struct SourceRefresher {
         // An index read before rootless packages were kept on RootHide is
         // read again, and a Release file checked under other keys is checked
         // again, even when the server says nothing changed.
-        let reread = convertible.map { !storedMarks.contains(Self.convertibleMark($0)) } ?? false
+        let reread = (convertible.map { !storedMarks.contains(Self.convertibleMark($0)) } ?? false)
+            || !storedMarks.contains(Self.aptCheckMark)
         let validators = force || reread || !storedMarks.contains(keys) ? nil : stored
         var warnings: [String] = []
 
@@ -168,7 +179,7 @@ struct SourceRefresher {
         // Marked when rootless packages were kept, so that an index read
         // without them is read again, and with the keys the Release file was
         // checked under (reread above).
-        let marks = [convertible.map(Self.convertibleMark), keys].compactMap { $0 }
+        let marks = [convertible.map(Self.convertibleMark), Self.aptCheckMark, keys].compactMap { $0 }
         let digestLines = ([indexDigests] + marks).filter { !$0.isEmpty }.joined(separator: "\n")
         stateToSave.indexDigests = digestLines
 
@@ -216,8 +227,14 @@ struct SourceRefresher {
                     warnings.append("The Release file lists no checksums, so the index cannot be checked.")
                 }
             }
-            indexes.append((path, text))
-            records += PackageIndex.parse(text, architecture: architecture, convertible: convertible)
+            // apt stops for every source at one entry it cannot read, so
+            // apt's copy, and what Codling shows, leave such entries out.
+            let checked = AptIndexCheck.readable(text)
+            if checked.dropped > 0 {
+                warnings.append(Self.unreadableWarning(checked.dropped, path: path))
+            }
+            indexes.append((path, checked.data))
+            records += PackageIndex.parse(checked.data, architecture: architecture, convertible: convertible)
         }
 
         stateToSave.warnings = warnings.joined(separator: "\n")
