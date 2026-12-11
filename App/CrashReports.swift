@@ -373,14 +373,15 @@ struct CrashLogCard: View {
     }
 
     private func title(_ crash: BurrowState.Crash) -> String {
-        "\(crash.process ?? crash.bundleIdentifier ?? "A process") crashed"
+        "\(crash.process ?? crash.bundleIdentifier ?? "A process") " + (crash.isHang ? "stopped responding" : "crashed")
     }
 
-    /// The suspect, and how many crashes here point to it.
+    /// The suspect, and how many crashes here point to it. A hang is not a
+    /// crash, so its row counts reports.
     private func suspect(_ crash: BurrowState.Crash) -> String {
         let name = crash.package?.name ?? crash.tweak ?? "a tweak"
         let times = state.repeats(of: crash)
-        return "Suspected: \(name)" + (times > 1 ? " · \(times) crashes point to it" : "")
+        return "Suspected: \(name)" + (times > 1 ? " · \(times) \(crash.isHang ? "reports" : "crashes") point to it" : "")
     }
 }
 

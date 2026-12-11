@@ -331,7 +331,7 @@ private struct BurrowStateSections: View {
             .padding(.top, 8)
             if showsSafeMode {
                 CardFooter(text: (groups.count > 10 ? "The latest 10 are shown. " : "")
-                           + "Safe Mode is experimental. It acts only when an app keeps crashing: when the same crash comes back 3 times, it turns off the suspected tweak's package in that app, and nowhere else; when the app crashes 3 times in 2 minutes with no clear suspect, every tweak in it. The suspect is where the crash happened, which is not always its cause. Remove takes off the package, after you review the change.")
+                           + "Safe Mode is experimental. It acts only when an app keeps crashing: when the same crash comes back 3 times, it turns off the suspected tweak's package in that app, and nowhere else; when the app crashes 3 times in 2 minutes with no clear suspect, every tweak in it. When an app stops responding while a tweak is being loaded, it turns off that tweak's package there at once. The suspect is where the crash happened, which is not always its cause. Remove takes off the package, after you review the change.")
             }
         }
 

@@ -70,6 +70,16 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(try BurrowState.decode(Data(newer.utf8)).crashLog.map(\.tweak), ["Foo"])
     }
 
+    // The hang on the iPhone 14 Pro Max: Burrow logs it with the crashes.
+    func testAHangIsNotACrash() throws {
+        var hang = try crash()
+        XCTAssertFalse(hang.isHang)
+        hang.reason = "killed by the watchdog for not responding while UltraLiveWidgets was being loaded"
+        XCTAssertTrue(hang.isHang)
+        hang.reason = nil
+        XCTAssertFalse(hang.isHang)
+    }
+
     func testCrashReport() throws {
         let report = try XCTUnwrap(Reports.CrashReport(crash: try crash(), id: "abc", architecture: "iphoneos-arm64",
                                                        device: device))
