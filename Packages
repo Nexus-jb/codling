@@ -1,0 +1,19 @@
+Package: com.nexusjb.codling-test-readable
+Version: 1.0
+Architecture: iphoneos-arm64
+Name: Codling test: readable entry
+Author: Codling
+Section: Codling tests
+Description: An entry apt can read. There is nothing to install.
+
+Depiction: https://github.com/Nexus-jb/codling
+Name: Codling test: the rest of an entry, after an empty line
+Description: apt cannot read this entry, since it has no Package field.
+
+Package: com.nexusjb.codling-test-second
+Version: 1.0
+Architecture: iphoneos-arm64
+Name: Codling test: second readable entry
+Author: Codling
+Section: Codling tests
+Description: Another entry apt can read. There is nothing to install.
