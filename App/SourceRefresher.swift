@@ -57,11 +57,6 @@ struct SourceRefresher {
         "convertible \(architecture)"
     }
 
-    /// The line that marks stored index digests as read with the entries
-    /// apt cannot read left out (AptIndexCheck), so that an index saved
-    /// before that is read and saved again.
-    static let aptCheckMark = "apt-checked 1"
-
     static func unreadableWarning(_ count: Int, path: String) -> String {
         let entries = count == 1 ? "1 entry" : "\(count) entries"
         return "apt cannot read \(entries) in this source's index (\(path)), such as one with no Package field. Codling left them out, so that apt keeps working for every source."
@@ -111,8 +106,7 @@ struct SourceRefresher {
         // An index read before rootless packages were kept on RootHide is
         // read again, and a Release file checked under other keys is checked
         // again, even when the server says nothing changed.
-        let reread = (convertible.map { !storedMarks.contains(Self.convertibleMark($0)) } ?? false)
-            || !storedMarks.contains(Self.aptCheckMark)
+        let reread = convertible.map { !storedMarks.contains(Self.convertibleMark($0)) } ?? false
         let validators = force || reread || !storedMarks.contains(keys) ? nil : stored
         var warnings: [String] = []
 
@@ -179,7 +173,7 @@ struct SourceRefresher {
         // Marked when rootless packages were kept, so that an index read
         // without them is read again, and with the keys the Release file was
         // checked under (reread above).
-        let marks = [convertible.map(Self.convertibleMark), Self.aptCheckMark, keys].compactMap { $0 }
+        let marks = [convertible.map(Self.convertibleMark), keys].compactMap { $0 }
         let digestLines = ([indexDigests] + marks).filter { !$0.isEmpty }.joined(separator: "\n")
         stateToSave.indexDigests = digestLines
 
@@ -227,8 +221,9 @@ struct SourceRefresher {
                     warnings.append("The Release file lists no checksums, so the index cannot be checked.")
                 }
             }
-            // apt stops for every source at one entry it cannot read, so
-            // apt's copy, and what Codling shows, leave such entries out.
+            // apt stops for every source at one entry it cannot read; the
+            // helper leaves such entries out of apt's own lists after
+            // apt-get update (clean_lists), and Codling shows the same.
             let checked = AptIndexCheck.readable(text)
             if checked.dropped > 0 {
                 warnings.append(Self.unreadableWarning(checked.dropped, path: path))

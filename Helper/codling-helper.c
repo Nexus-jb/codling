@@ -25,7 +25,9 @@
 //                          do; Codling warns about their packages before
 //                          installing them. It is stopped after five
 //                          minutes: a server that stalls must not keep
-//                          apt's lock.
+//                          apt's lock. Then it leaves the entries apt
+//                          cannot read out of apt's lists (clean_lists),
+//                          and says which lists it changed.
 //   codling-helper pins
 //                          runs apt-cache policy, which prints the priority
 //                          apt gives each source and the packages pinned to
@@ -947,13 +949,243 @@ static size_t add_operations(const char *root, int count, char **operations, con
     return used;
 }
 
+// apt reads the package index of every source before it changes anything,
+// and stops for every source at one entry it cannot read: "Encountered a
+// section with no Package: header", then "Problem with MergeList". apt-get
+// update stores an index as the server sends it, so after it the helper
+// leaves such entries out of apt's lists, as Codling's own copy does
+// (AptIndexCheck in Core). An entry ends at an empty line: a line feed, any
+// carriage returns, then a line feed. A line that starts with a space or a
+// tab continues the field before it; any other line is a field, a name and
+// a colon on that line. An entry needs a Package field with a value.
+
+// Whether the entry text[0..length) is one apt can read.
+static int readable_entry(const char *text, size_t length) {
+    int package = 0;
+    size_t start = 0;
+    while (start < length) {
+        size_t end = start;
+        while (end < length && text[end] != '\n') {
+            end++;
+        }
+        size_t content = end;
+        while (content > start && text[content - 1] == '\r') {
+            content--;
+        }
+        if (content > start && text[start] != ' ' && text[start] != '\t') {
+            const char *colon = memchr(text + start, ':', content - start);
+            if (!colon) {
+                return 0;
+            }
+            size_t name_end = (size_t)(colon - text);
+            while (name_end > start && (text[name_end - 1] == ' ' || text[name_end - 1] == '\t')) {
+                name_end--;
+            }
+            if (name_end == start) {
+                return 0;
+            }
+            if (name_end - start == 7 && strncasecmp(text + start, "Package", 7) == 0) {
+                for (size_t i = (size_t)(colon - text) + 1; i < content; i++) {
+                    if (text[i] != ' ' && text[i] != '\t') {
+                        package = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        start = end + 1;
+    }
+    return package;
+}
+
+// Copies the entries of text[0..length) that apt can read to out, each
+// followed by an empty line, and returns how many it left out. out holds at
+// least length + 2 bytes: only the last entry may lack a line feed.
+static size_t readable_index(const char *text, size_t length, char *out, size_t *out_length) {
+    size_t dropped = 0;
+    size_t used = 0;
+    size_t position = 0;
+    for (;;) {
+        while (position < length && (text[position] == '\n' || text[position] == '\r')) {
+            position++;
+        }
+        if (position >= length) {
+            break;
+        }
+        size_t start = position;
+        size_t end = length;
+        size_t scan = start;
+        while (scan < length) {
+            const char *feed = memchr(text + scan, '\n', length - scan);
+            if (!feed) {
+                break;
+            }
+            size_t after = (size_t)(feed - text) + 1;
+            while (after < length && text[after] == '\r') {
+                after++;
+            }
+            if (after >= length || text[after] == '\n') {
+                end = (size_t)(feed - text) + 1;
+                break;
+            }
+            scan = after;
+        }
+        if (readable_entry(text + start, end - start)) {
+            memcpy(out + used, text + start, end - start);
+            used += end - start;
+            if (text[end - 1] != '\n') {
+                out[used++] = '\n';
+            }
+            out[used++] = '\n';
+        } else {
+            dropped++;
+        }
+        position = end;
+    }
+    *out_length = used;
+    return dropped;
+}
+
+// The largest index the helper reads, as Codling's own limit.
+enum { index_limit = 512 << 20 };
+
+// Leaves the entries apt cannot read out of each uncompressed package index
+// in the lists directory, keeping the file's owner and mode, and adds a line
+// to note for each file it changed. It holds apt's lock on the lists while
+// it does, and changes nothing when another apt holds it.
+static void clean_lists(const char *lists, char *note, size_t note_size) {
+    int directory = open(lists, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) {
+        return;
+    }
+    int lock = openat(directory, "lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0640);
+    struct flock region = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    if (lock < 0 || fcntl(lock, F_SETLK, &region) != 0) {
+        if (lock >= 0) {
+            close(lock);
+        }
+        close(directory);
+        return;
+    }
+    int listing = dup(directory);
+    DIR *entries = listing >= 0 ? fdopendir(listing) : NULL;
+    if (!entries && listing >= 0) {
+        close(listing);
+    }
+    struct dirent *entry;
+    while (entries && (entry = readdir(entries)) != NULL) {
+        const char *name = entry->d_name;
+        size_t name_length = strlen(name);
+        static const char suffix[] = "_Packages";
+        if (name[0] == '.' || name_length <= sizeof suffix - 1 ||
+            strcmp(name + name_length - (sizeof suffix - 1), suffix) != 0) {
+            continue;
+        }
+        int file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (file < 0) {
+            continue;
+        }
+        struct stat info;
+        char *text = NULL;
+        size_t length = 0;
+        if (fstat(file, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 && info.st_size <= index_limit) {
+            length = (size_t)info.st_size;
+            text = malloc(length);
+            size_t got = 0;
+            while (text && got < length) {
+                ssize_t part = read(file, text + got, length - got);
+                if (part < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (part <= 0) {
+                    break;
+                }
+                got += (size_t)part;
+            }
+            if (got != length) {
+                free(text);
+                text = NULL;
+            }
+        }
+        close(file);
+        if (!text) {
+            continue;
+        }
+        char *kept = malloc(length + 2);
+        size_t kept_length = 0;
+        size_t dropped = kept ? readable_index(text, length, kept, &kept_length) : 0;
+        free(text);
+        if (dropped == 0) {
+            free(kept);
+            continue;
+        }
+        char temporary[NAME_MAX + 1];
+        int written = snprintf(temporary, sizeof temporary, ".%.200s.codling-%ld", name, (long)getpid());
+        int copy = written > 0 && (size_t)written < sizeof temporary
+                       ? openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)
+                       : -1;
+        int saved = copy >= 0;
+        size_t put = 0;
+        while (saved && put < kept_length) {
+            ssize_t part = write(copy, kept + put, kept_length - put);
+            if (part < 0 && errno == EINTR) {
+                continue;
+            }
+            if (part <= 0) {
+                saved = 0;
+                break;
+            }
+            put += (size_t)part;
+        }
+        free(kept);
+        saved = saved && fchown(copy, info.st_uid, info.st_gid) == 0 && fchmod(copy, info.st_mode & 07777) == 0 &&
+                fsync(copy) == 0;
+        if (copy >= 0) {
+            close(copy);
+        }
+        if (saved && renameat(directory, temporary, directory, name) == 0) {
+            size_t used = strlen(note);
+            snprintf(note + used, note_size - used,
+                     "codling-helper: apt cannot read %zu %s in %s, such as one with no Package field, so they were "
+                     "left out of apt's list.\n",
+                     dropped, dropped == 1 ? "entry" : "entries", name);
+        } else if (copy >= 0) {
+            unlinkat(directory, temporary, 0);
+        }
+    }
+    if (entries) {
+        closedir(entries);
+    }
+    close(lock);
+    close(directory);
+}
+
 static int update_lists(void) {
     char root[PATH_MAX];
     require_root(root);
     const char *const apt[] = { "apt-get", "update", "-q", "-o", "Acquire::AllowInsecureRepositories=true",
                                 "-o", "Acquire::http::Timeout=" apt_timeout, "-o", "Acquire::https::Timeout=" apt_timeout,
                                 NULL };
-    run_and_report_within(root, "/usr/bin/apt-get", apt, update_time_limit);
+    char *output = NULL;
+    size_t length = 0;
+    int status = run_collect_within(root, "/usr/bin/apt-get", apt, update_time_limit, &output, &length);
+    char lists[PATH_MAX];
+    char note[4096] = "";
+    if (snprintf(lists, sizeof lists, "%s/var/lib/apt/lists", root) < (int)sizeof lists) {
+        clean_lists(lists, note, sizeof note);
+    }
+    size_t note_length = strlen(note);
+    if (output && note_length > 0) {
+        if (length + note_length > output_limit) {
+            length = output_limit - note_length;
+        }
+        memcpy(output + length, note, note_length);
+        length += note_length;
+    }
+    printf("{\"status\":%d,\"output\":", status);
+    print_json_string(output ? output : "", length);
+    putchar('}');
+    free(output);
     putchar('\n');
     return 0;
 }

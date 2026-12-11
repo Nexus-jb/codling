@@ -240,6 +240,27 @@ final class AptDiagnosticsTests: XCTestCase {
         XCTAssertEqual(ids("E: Problem with MergeList /var/jb/var/lib/dpkg/status"), [])
     }
 
+    // apt-get update stops at the list it stored, then the helper cleans it:
+    // only the cleaning is left, as the list reads now.
+    func testACleanedListIsNoLongerBroken() {
+        let output = """
+        Get:4 https://repo.example.com ./ Packages [641 B]
+        Reading package lists...
+        E: Encountered a section with no Package: header
+        E: Problem with MergeList /var/jb/var/lib/apt/lists/repo.example.com_._Packages
+        E: The package lists or status file could not be parsed or opened.
+        codling-helper: apt cannot read 1 entry in repo.example.com_._Packages, such as one with no Package field, so they were left out of apt's list.
+        """
+        let found = AptDiagnostics.diagnose(output)
+        XCTAssertEqual(found.map(\.id), ["cleaned-list"])
+        XCTAssertEqual(found.first?.explanation, "The package list from repo.example.com has 1 entry apt cannot read, such as one with no Package field. Codling left them out of apt's list, so apt keeps working for every source.")
+        // Another source's broken list stays.
+        let other = output + "\nE: Problem with MergeList /var/jb/var/lib/apt/lists/other.example.org_._Packages"
+        XCTAssertEqual(AptDiagnostics.diagnose(other).map(\.id), ["cleaned-list", "broken-list"])
+        XCTAssertTrue(AptDiagnostics.diagnose("codling-helper: apt cannot read 3 entries in a.example_._Packages, such as one with no Package field, so they were left out of apt's list.")
+            .first?.explanation.hasPrefix("The package list from a.example has 3 entries apt") == true)
+    }
+
     func testAMissingPackageAfterARefreshOffline() {
         // On the iPhone 14 Pro Max in Airplane Mode, apt-get update could not
         // reach any source, then apt did not know the package.

@@ -50,7 +50,19 @@ public enum AptDiagnostics {
         if found.count > 1 {
             found.removeAll { $0.id == "dpkg-failed" }
         }
+        // apt-get update stops at a list it cannot read, and then the helper
+        // leaves out what apt cannot read: that list reads now.
+        let cleaned = Set(found.filter { $0.id == "cleaned-list" }.compactMap(listHost))
+        found.removeAll { $0.id == "broken-list" && listHost($0).map(cleaned.contains) == true }
         return found
+    }
+
+    /// The host of the source a list diagnosis is about.
+    static func listHost(_ diagnosis: AptDiagnosis) -> String? {
+        guard let rule = rules.first(where: { $0.id == diagnosis.id }), let groups = rule.match(diagnosis.line) else {
+            return nil
+        }
+        return groups.last
     }
 
     /// Why apt cannot make a change right after a refresh of its lists. When
@@ -257,6 +269,10 @@ public enum AptDiagnostics {
              explanation: "The package file is incomplete or is not a package at all, for example because the download was cut off.",
              advice: "Download it again. If it keeps happening, the source has a damaged file.",
              fix: .retry),
+        Rule("cleaned-list", #"codling-helper: apt cannot read (\d+ entr(?:y|ies)) in ([^_/\s]+)_"#,
+             title: "Codling left out entries apt cannot read",
+             explanation: "The package list from $2 has $1 apt cannot read, such as one with no Package field. Codling left them out of apt's list, so apt keeps working for every source.",
+             advice: "The source's other packages still work. If you know who runs it, tell them."),
         Rule("broken-list", #"problem with mergelist \S*/lists/([^_/\s]+)_"#,
              title: "A source's package list cannot be read",
              explanation: "apt reads the package list of every source before it changes anything. The list from $1 has an entry apt cannot read, so apt stops for every source.",

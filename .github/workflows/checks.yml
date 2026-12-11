@@ -64,6 +64,9 @@ jobs:
       - name: Test that apt checks the signatures of purchased packages
         run: sh scripts/test-apt-trust.sh
 
+      - name: Test the helper's cleaning of apt's lists
+        run: sh scripts/test-apt-lists.sh
+
   core:
     name: Core tests
     runs-on: ubuntu-latest
