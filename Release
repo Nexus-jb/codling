@@ -1,0 +1,12 @@
+Origin: Codling tests
+Label: Codling test: broken index
+Suite: stable
+Version: 1.0
+Codename: tests
+Architectures: iphoneos-arm64
+Components: main
+Description: A test source whose index has an entry apt cannot read.
+MD5Sum:
+ 5db1a55d6baa7978263462d011fed23d 641 Packages
+SHA256:
+ c0bb58c44ffdde38388067fe9bc5cde37384de808a8ce9c7cea6e59dc4b821df 641 Packages
