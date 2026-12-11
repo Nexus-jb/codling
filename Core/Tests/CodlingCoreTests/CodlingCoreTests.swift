@@ -210,6 +210,7 @@ final class AptDiagnosticsTests: XCTestCase {
             ("E: You don't have enough free space in /var/jb/var/cache/apt/archives/.", "disk-full", .retry),
             ("dpkg-deb: error: '/tmp/a.deb' is not a Debian format archive", "damaged-archive", .retry),
             ("E: Malformed entry 3 in list file /var/jb/etc/apt/sources.list.d/x.list (Component)", "malformed-sources", nil),
+            ("E: Problem with MergeList /var/jb/var/lib/apt/lists/repo.example.com_._Packages", "broken-list", .refreshSources),
             ("E: Sub-process /var/jb/usr/bin/dpkg returned an error code (1)", "dpkg-failed", .configurePending),
         ]
         for (line, id, fix) in cases {
@@ -217,6 +218,47 @@ final class AptDiagnosticsTests: XCTestCase {
             XCTAssertEqual(found.map(\.id), [id], line)
             XCTAssertEqual(found.first?.fix, fix, line)
         }
+    }
+
+    // What apt printed on the iPhone 14 Pro Max when one source's index had
+    // an entry with no Package field: nothing could be installed or removed.
+    func testABrokenListNamesItsSource() {
+        let output = """
+        Reading package lists...
+        E: Encountered a section with no Package: header
+        E: Problem with MergeList /var/jb/var/lib/apt/lists/repo.example.com_._Packages
+        E: The package lists or status file could not be parsed or opened.
+        """
+        let found = AptDiagnostics.diagnose(output)
+        XCTAssertEqual(found.map(\.id), ["broken-list"])
+        XCTAssertTrue(found.first?.explanation.contains("The list from repo.example.com has an entry") == true)
+        XCTAssertEqual(found.first?.advice, "Refresh your sources: Codling leaves out what apt cannot read. If it stays, remove repo.example.com in Sources.")
+        // A repository with suites, and dpkg's own status file, which no
+        // source can fix.
+        XCTAssertTrue(AptDiagnostics.diagnose("E: Problem with MergeList /var/lib/apt/lists/apt.example.org_dists_stable_main_binary-iphoneos-arm64_Packages")
+            .first?.explanation.contains("from apt.example.org has") == true)
+        XCTAssertEqual(ids("E: Problem with MergeList /var/jb/var/lib/dpkg/status"), [])
+    }
+
+    // apt-get update stops at the list it stored, then the helper cleans it:
+    // only the cleaning is left, as the list reads now.
+    func testACleanedListIsNoLongerBroken() {
+        let output = """
+        Get:4 https://repo.example.com ./ Packages [641 B]
+        Reading package lists...
+        E: Encountered a section with no Package: header
+        E: Problem with MergeList /var/jb/var/lib/apt/lists/repo.example.com_._Packages
+        E: The package lists or status file could not be parsed or opened.
+        codling-helper: apt cannot read 1 entry in repo.example.com_._Packages, such as one with no Package field, so they were left out of apt's list.
+        """
+        let found = AptDiagnostics.diagnose(output)
+        XCTAssertEqual(found.map(\.id), ["cleaned-list"])
+        XCTAssertEqual(found.first?.explanation, "The package list from repo.example.com has 1 entry apt cannot read, such as one with no Package field. Codling left them out of apt's list, so apt keeps working for every source.")
+        // Another source's broken list stays.
+        let other = output + "\nE: Problem with MergeList /var/jb/var/lib/apt/lists/other.example.org_._Packages"
+        XCTAssertEqual(AptDiagnostics.diagnose(other).map(\.id), ["cleaned-list", "broken-list"])
+        XCTAssertTrue(AptDiagnostics.diagnose("codling-helper: apt cannot read 3 entries in a.example_._Packages, such as one with no Package field, so they were left out of apt's list.")
+            .first?.explanation.hasPrefix("The package list from a.example has 3 entries apt") == true)
     }
 
     func testAMissingPackageAfterARefreshOffline() {

@@ -57,6 +57,11 @@ struct SourceRefresher {
         "convertible \(architecture)"
     }
 
+    static func unreadableWarning(_ count: Int, path: String) -> String {
+        let entries = count == 1 ? "1 entry" : "\(count) entries"
+        return "apt cannot read \(entries) in this source's index (\(path)), such as one with no Package field. Codling left them out, so that apt keeps working for every source."
+    }
+
     /// The most a package index may grow to once decompressed.
     static let indexLimit = 512 << 20
 
@@ -216,8 +221,15 @@ struct SourceRefresher {
                     warnings.append("The Release file lists no checksums, so the index cannot be checked.")
                 }
             }
-            indexes.append((path, text))
-            records += PackageIndex.parse(text, architecture: architecture, convertible: convertible)
+            // apt stops for every source at one entry it cannot read; the
+            // helper leaves such entries out of apt's own lists after
+            // apt-get update (clean_lists), and Codling shows the same.
+            let checked = AptIndexCheck.readable(text)
+            if checked.dropped > 0 {
+                warnings.append(Self.unreadableWarning(checked.dropped, path: path))
+            }
+            indexes.append((path, checked.data))
+            records += PackageIndex.parse(checked.data, architecture: architecture, convertible: convertible)
         }
 
         stateToSave.warnings = warnings.joined(separator: "\n")
