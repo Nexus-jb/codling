@@ -313,6 +313,10 @@ struct CodlingApp: App {
                 // that a review need not update them first.
                 .onChange(of: sources.indexGeneration) { _ in
                     queue.sourcesChanged(sources.rows.map(\.source.uri))
+                    // A refresh reads sources other apps added.
+                    if sourcesReady {
+                        Task { await adder.checkSourcesAddedElsewhere() }
+                    }
                 }
                 // The updates follow the index and the installed packages.
                 .task(id: "\(sources.indexGeneration) \(sources.rows.count) \(installed.versions.hashValue)") {
@@ -342,6 +346,8 @@ struct CodlingApp: App {
                         await sources.start()
                         withAnimation(.easeOut(duration: 0.25)) { launched = true }
                     }
+                    // Sources another app added, read by an earlier refresh.
+                    await adder.checkSourcesAddedElsewhere()
                     await accounts.discover(sources: sources)
                     // Crash reports the user chose to always send go when
                     // Codling opens; no one else's leave the device.

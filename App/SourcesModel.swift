@@ -282,6 +282,8 @@ final class SourcesModel: ObservableObject {
         guard let id = rows.first(where: { $0.source.uri == uri })?.id else {
             return .failure(.message("apt does not list \(uri) after Codling added it."))
         }
+        // Checked as it is added, not again as one another app added.
+        markSeen([id])
         await refresh(id: id)
         guard let row = rows.first(where: { $0.id == id }) else {
             return .failure(.message("apt does not list \(uri) after Codling added it."))
@@ -330,8 +332,46 @@ final class SourcesModel: ObservableObject {
         if let store {
             try? await store.keepOnly(ids: Set(rows.map(\.id)))
         }
+        // Added again by another app, it is checked again.
+        forgetSeen(source.id)
         indexGeneration += 1
         return nil
+    }
+
+    // MARK: Sources other apps add
+
+    /// The sources Codling has seen, by id. Another package manager writes
+    /// a source into apt's files without Codling seeing it added, so such a
+    /// source gets the checks of one added here once, when Codling first
+    /// finds it read (sourcesAddedElsewhere).
+    private static let seenKey = "SourcesSeen"
+
+    /// Notes that Codling has seen these sources.
+    func markSeen(_ ids: [String]) {
+        var seen = Set(UserDefaults.standard.stringArray(forKey: Self.seenKey) ?? [])
+        seen.formUnion(ids)
+        UserDefaults.standard.set(seen.sorted(), forKey: Self.seenKey)
+    }
+
+    private func forgetSeen(_ id: String) {
+        guard var seen = UserDefaults.standard.stringArray(forKey: Self.seenKey) else { return }
+        seen.removeAll { $0 == id }
+        UserDefaults.standard.set(seen, forKey: Self.seenKey)
+    }
+
+    /// The sources another app added since Codling last looked: each once
+    /// it is read, or at once when it is on the piracy list. The first time
+    /// there is nothing to compare with, so the sources there are taken as
+    /// seen.
+    func sourcesAddedElsewhere() -> [Row] {
+        guard let stored = UserDefaults.standard.stringArray(forKey: Self.seenKey) else {
+            markSeen(rows.map(\.id))
+            return []
+        }
+        let seen = Set(stored)
+        return rows.filter { row in
+            !seen.contains(row.id) && ((row.packageCount ?? 0) > 0 || PiracySources.entry(for: row.source.uri) != nil)
+        }
     }
 
     /// Reads apt's lists again, keeping what the rows already know.
