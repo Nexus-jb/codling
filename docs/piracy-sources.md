@@ -61,6 +61,17 @@ The check reads no package's contents, so it cannot find malware that shows
 no such sign, and it says so. When it finds something right after a source
 is added, the prompt offers to remove the source again.
 
+## Sources other apps add
+
+Another package manager, such as Sileo or Zebra, writes a source into apt's
+files without Codling seeing it added. So Codling remembers the sources it
+has seen, and checks a new one once, when it first reads it: the list, and
+the security check above. A source on the list is checked at once, even if
+it cannot be read. When either finds something, a prompt says which app's
+source it is and offers Keep and Remove; when both find nothing, there is
+no prompt. The sources there when Codling first remembers them are taken
+as seen.
+
 ## What the warning says
 
 > *Known for Piracy.* NAME is known for handing out paid tweaks and apps

@@ -805,6 +805,48 @@ final class AddSourceFlow: ObservableObject {
         }
     }
 
+    private var checkingElsewhere = false
+
+    /// Sources another package manager added get the checks of one added
+    /// here, once each: the piracy list and the security check. A prompt
+    /// comes only when one of them found something, with Keep and Remove.
+    func checkSourcesAddedElsewhere() async {
+        guard let model, let installed, !checkingElsewhere else { return }
+        checkingElsewhere = true
+        defer { checkingElsewhere = false }
+        for row in model.sourcesAddedElsewhere() {
+            let entry = PiracySources.entry(for: row.source.uri)
+            let findings = await model.scan(sourceID: row.id, installed: installed.versions,
+                                            essential: installed.essential) ?? []
+            model.markSeen([row.id])
+            guard entry != nil || !findings.isEmpty else { continue }
+            var message = "\(row.title)\n\(row.source.uri)\n\nAnother app added this source, so Codling checked it now."
+            if let entry {
+                message += "\n\n\(entry.name) is known for handing out paid tweaks and apps without their developers' permission. Cracked packages are often outdated or unstable and can carry malware."
+            }
+            if !findings.isEmpty {
+                message += "\n\nThe security check found:\n" + Self.summarize(findings)
+            }
+            message += "\n\nCodling does not block any source. Keep this one only if you trust it."
+            await keepOrRemove(row.source, title: entry != nil ? "Known for Piracy" : "Check This Source", message: message)
+        }
+    }
+
+    /// Asks whether to keep a source, and removes it if the person says so.
+    private func keepOrRemove(_ source: Source, title: String, message: String) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Keep", style: .cancel) { _ in continuation.resume() })
+            alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in
+                Task { @MainActor in
+                    _ = await self.model?.remove(source)
+                    continuation.resume()
+                }
+            })
+            Task { await self.present(alert) }
+        }
+    }
+
     /// The piracy warning; whether the person chose to add the source anyway.
     private func warn(_ entry: PiracySources.Entry) async -> Bool {
         await withCheckedContinuation { continuation in
