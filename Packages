@@ -17,3 +17,11 @@ Name: Codling test: second readable entry
 Author: Codling
 Section: Codling tests
 Description: Another entry apt can read. There is nothing to install.
+
+Package: com.nexusjb.codling-test-crack
+Version: 1.0
+Architecture: iphoneos-arm64
+Name: Codling test: crack
+Author: Codling
+Section: Codling tests
+Description: Says it is a crack, so that Codling's security check finds it. There is nothing to install.
