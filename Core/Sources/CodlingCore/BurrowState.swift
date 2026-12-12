@@ -94,6 +94,11 @@ public struct BurrowState: Decodable, Equatable {
         /// The package that installed the suspect.
         public var package: Package? { tweak.flatMap { packages[$0] } }
 
+        /// The watchdog killed the process for not responding: a hang, not
+        /// a crash. Burrow's reason says so, and its Safe Mode turns the
+        /// suspect off at the first one when a tweak was being loaded.
+        public var isHang: Bool { reason?.hasPrefix("killed by the watchdog") == true }
+
         /// The process, as Burrow's Safe Mode names it.
         public var processKey: String? { bundleIdentifier ?? process }
 
