@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# A one-off probe: does a source give apt the same index it gives Codling?
+name: Probe
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the index four ways
+        run: |
+          base=https://cydia.ichitaso.com
+          for who in plain apt codling sileo; do
+            case $who in
+              plain) args=() ;;
+              apt) args=(-A "Debian APT-HTTP/1.3 (2.7.14)") ;;
+              codling) args=(-A "Codling/0.1.0~rc.7 (iPad11,6; iOS 17.5.1)" -H "X-Machine: iPad11,6" -H "X-Firmware: 17.5.1") ;;
+              sileo) args=(-A "Sileo/2.5 CoreFoundation/1.0 Darwin/23.5.0" -H "X-Machine: iPad11,6" -H "X-Firmware: 17.5.1") ;;
+            esac
+            echo "=== $who"
+            mkdir -p "$who"
+            curl -sS -L -o "$who/Release" -w "Release %{http_code} %{size_download}\n" "${args[@]}" "$base/Release" || true
+            grep -E "^(Origin|Label|Date|Architectures):" "$who/Release" || head -5 "$who/Release"
+            grep -E " Packages" "$who/Release" | sort -u || true
+            for f in Packages Packages.bz2 Packages.xz Packages.gz; do
+              curl -sS -L -o "$who/$f" -w "$f %{http_code} %{size_download} %{content_type}\n" "${args[@]}" "$base/$f" || true
+            done
+            for f in Packages Packages.bz2 Packages.xz Packages.gz; do
+              case $f in
+                *.bz2) bzcat "$who/$f" > "$who/$f.txt" 2>/dev/null || true ;;
+                *.xz) xzcat "$who/$f" > "$who/$f.txt" 2>/dev/null || true ;;
+                *.gz) zcat "$who/$f" > "$who/$f.txt" 2>/dev/null || true ;;
+                *) cp "$who/$f" "$who/$f.txt" ;;
+              esac
+              echo "-- $f: $(grep -c '^Package:' "$who/$f.txt" 2>/dev/null || echo 0) packages, sha256 $(sha256sum "$who/$f" | cut -c1-16)"
+              awk 'BEGIN{RS="";FS="\n"} /powerselector/ {for(i=1;i<=NF;i++) if ($i ~ /^(Package|Version|Architecture|Name|Filename):/) print "   " $i; print "   --"}' "$who/$f.txt" 2>/dev/null | head -40
+            done
+          done
+      - name: Ask a real apt
+        run: |
+          root=$PWD/aptroot
+          mkdir -p $root/etc/apt/sources.list.d $root/etc/apt/apt.conf.d $root/etc/apt/preferences.d $root/var/lib/apt/lists/partial $root/var/cache/apt/archives/partial $root/var/lib/dpkg
+          touch $root/var/lib/dpkg/status
+          echo "deb [trusted=yes] https://cydia.ichitaso.com/ ./" > $root/etc/apt/sources.list
+          opts=(-o Dir=$root -o Dir::State::status=$root/var/lib/dpkg/status -o APT::Architecture=iphoneos-arm64 -o APT::Architectures::=iphoneos-arm64 -o Acquire::AllowInsecureRepositories=true -o Acquire::Languages=none)
+          apt-get "${opts[@]}" update 2>&1 | head -40 || true
+          ls -la $root/var/lib/apt/lists/
+          apt-cache "${opts[@]}" policy com.ichitaso.powerselector11 || true
+          apt-cache "${opts[@]}" pkgnames | grep -i power || true
+          for l in $root/var/lib/apt/lists/*Packages*; do echo "$l: $(grep -c '^Package:' $l)"; grep -A3 "^Package: com.ichitaso.powerselector" $l | head -20; done
