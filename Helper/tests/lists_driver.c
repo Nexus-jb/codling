@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Tests the helper's cleaning of apt's lists: readable_index and
-// clean_lists. It includes the helper with its main renamed, so that the
-// static functions are in reach.
+// Tests the helper's repairs of apt's lists: readable_index and clean_lists,
+// and the parts of fill_lists that need no apt. It includes the helper with
+// its main renamed, so that the static functions are in reach.
 //
 //   lists_driver DIRECTORY     the tests, with DIRECTORY to write in
 //   lists_driver clean LISTS   cleans the lists directory LISTS as
 //                              update-lists does, and prints the note
+//   lists_driver fill LISTS    fills in the indexes apt skipped in LISTS as
+//                              update-lists does, with the jailbreak at "/"
+//                              and apt reading the configuration in
+//                              APT_CONFIG, and prints the note
+
+#include <limits.h>
+
+// apt reads the tests' configuration: the helper itself passes apt no
+// environment of its caller.
+static char test_apt_config[PATH_MAX + 16] = "APT_CONFIG=/dev/null";
+#define codling_test_environment test_apt_config
 
 #define main codling_helper_main
 #include "../codling-helper.c"
@@ -69,10 +80,74 @@ int main(int argc, char **argv) {
         fputs(note, stdout);
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "fill") == 0) {
+        const char *configuration = getenv("APT_CONFIG");
+        if (configuration) {
+            snprintf(test_apt_config, sizeof test_apt_config, "APT_CONFIG=%s", configuration);
+        }
+        char note[8192] = "";
+        fill_lists("", argv[2], note, sizeof note);
+        fputs(note, stdout);
+        return 0;
+    }
     if (argc != 2) {
-        fprintf(stderr, "usage: %s DIRECTORY | clean LISTS\n", argv[0]);
+        fprintf(stderr, "usage: %s DIRECTORY | clean LISTS | fill LISTS\n", argv[0]);
         return 2;
     }
+
+    // The names apt gives index files in its lists.
+    char name[NAME_MAX + 1];
+    expect(apt_list_name("Packages", name, sizeof name) == 0 && strcmp(name, "Packages") == 0, "a flat index's name");
+    expect(apt_list_name("main/binary-iphoneos-arm64/Packages", name, sizeof name) == 0 &&
+               strcmp(name, "main_binary-iphoneos-arm64_Packages") == 0,
+           "a component's index");
+    expect(apt_list_name("a_b~c d\x7f", name, sizeof name) == 0 && strcmp(name, "a%5fb%7ec%20d%7f") == 0,
+           "characters apt encodes");
+    expect(apt_list_name("", name, sizeof name) != 0, "no name");
+    expect(apt_list_name("Packages", name, 8) != 0, "a name too long for the space");
+
+    // The compressed copy of an index in a Release file, in apt's order.
+    int compression = -1;
+    char hash[65] = "";
+    unsigned long long size = 0;
+    static const char release[] =
+        "Origin: ichitaso repository\nLabel: ichitaso\nArchitectures: iphoneos-arm iphoneos-arm64\n"
+        "MD5Sum:\n d78f13bba9abc9819cbcdb70968ba737 42299 Packages.gz\n 53f1488626fdd14b9c95472f03849bae 36964 "
+        "Packages.xz\nSHA256:\n 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 42299 Packages.gz\n"
+        " 533CC5C34F49312DF2E1CBC685B0D355A79B322AFD744ECEB92CE0794D92AE14 36964 Packages.bz2\n";
+    expect(compressed_index(release, strlen(release), "Packages", &compression, hash, &size) == 0 &&
+               strcmp(index_compressions[compression], "bz2") == 0 &&
+               strcmp(hash, "533cc5c34f49312df2e1cbc685b0d355a79b322afd744eceb92ce0794d92ae14") == 0 && size == 36964,
+           "the copy apt prefers, from the SHA256 list only, its hash in lower case");
+    static const char only_md5[] = "MD5Sum:\n d78f13bba9abc9819cbcdb70968ba737 42299 Packages.gz\n";
+    expect(compressed_index(only_md5, strlen(only_md5), "Packages", &compression, hash, &size) != 0,
+           "a copy with no SHA256 hash is not used");
+    static const char others[] =
+        "SHA256:\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 1 Packages.diff/Index\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 1 XPackages.gz\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 1 Packages.gzip\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df42 1 Packages.gz\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 Packages.xz\n";
+    expect(compressed_index(others, strlen(others), "Packages", &compression, hash, &size) != 0,
+           "other files, a short hash and a missing size are not used");
+    static const char components[] =
+        "Suite: stable\r\nSHA256:\r\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 77 main/binary-iphoneos-arm64/Packages.gz\r\n"
+        " 533cc5c34f49312df2e1cbc685b0d355a79b322afd744eceb92ce0794d92ae14 66 main/binary-iphoneos-arm64/Packages.xz \r\n";
+    expect(compressed_index(components, strlen(components), "main/binary-iphoneos-arm64/Packages", &compression, hash,
+                            &size) == 0 &&
+               strcmp(index_compressions[compression], "xz") == 0 && size == 66,
+           "a component's index, with carriage returns and a trailing space");
+    static const char signed_release[] =
+        "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nSHA256:\n"
+        " 802c352c55e52c76c6ae366042258718de520dcc626bd9239c42e47cb39df423 42299 Packages.gz\n"
+        "-----BEGIN PGP SIGNATURE-----\n\n"
+        " 533cc5c34f49312df2e1cbc685b0d355a79b322afd744eceb92ce0794d92ae14 36964 Packages.xz\n"
+        "-----END PGP SIGNATURE-----\n";
+    expect(compressed_index(signed_release, strlen(signed_release), "Packages", &compression, hash, &size) == 0 &&
+               strcmp(index_compressions[compression], "gz") == 0 && size == 42299,
+           "nothing after an InRelease file's signature counts");
 
     // Readable indexes, whatever their line ends and empty lines, are
     // kept as they are, each entry followed by one empty line.

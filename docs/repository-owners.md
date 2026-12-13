@@ -25,6 +25,17 @@ the user that the index cannot be checked.
 
 An index may be at most 512 MiB once decompressed.
 
+apt fetches your index too, when Codling brings apt's lists up to date with
+`apt-get update` before it installs. apt looks the index up in the Release
+file by its uncompressed name, so list `Packages` there as well, as
+`apt-ftparchive` does, even when you publish only compressed copies. When
+the Release file lists only compressed copies, apt skips the index ("Skipping
+acquire of configured file 'Packages' ... does not seem to provide it").
+Codling's helper then downloads the copy apt prefers with `apt-helper`,
+checks it against the SHA256 hash in the Release file apt kept, and gives it
+to apt. Without a SHA256 hash for a compressed copy, apt cannot see your
+packages, and Codling cannot install them.
+
 Every request carries:
 
 | Header | Value |
