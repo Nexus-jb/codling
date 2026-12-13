@@ -155,6 +155,7 @@ int _NSGetExecutablePath(char *buffer, uint32_t *size);
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdarg.h>
 #include <sys/wait.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -260,10 +261,11 @@ static double monotonic_seconds(void) {
 // timeout(1) reports it.
 enum { stopped_status = 124 };
 
-// Runs a program from the jailbreak with its output and errors together.
-// Returns its exit status, or -1 when it did not start. *output holds what
-// it printed, at most output_limit bytes, or why it did not start; the
-// caller frees it.
+// Runs a program from the jailbreak. Returns its exit status, or -1 when it
+// did not start. What it prints goes to output_file when that is not -1,
+// and otherwise to *output with its errors; *output holds its errors in any
+// case, at most output_limit bytes, or why it did not start. The caller
+// frees *output.
 //
 // With a time_limit in seconds, the program runs in a process group of its
 // own, which holds what it starts, such as apt's download methods. When it
@@ -271,8 +273,8 @@ enum { stopped_status = 124 };
 // seconds later with SIGKILL; the status is stopped_status, and the output
 // ends with a line that says so. Only what changes nothing is given a limit:
 // stopping dpkg half way would leave packages broken.
-static int run_collect_within(const char *root, const char *program, const char *const *arguments,
-                              int time_limit, char **output, size_t *length) {
+static int run_within(const char *root, const char *program, const char *const *arguments, int time_limit,
+                      int output_file, char **output, size_t *length) {
     *length = 0;
     *output = malloc(output_limit);
     if (!*output) {
@@ -282,7 +284,13 @@ static int run_collect_within(const char *root, const char *program, const char 
     snprintf(path, sizeof path, "%s%s", root, program);
     char search[8 * PATH_MAX];
     tool_search_path(root, search, sizeof search);
+#ifdef codling_test_environment
+    // The tests' own apt configuration; never in the helper itself.
+    char *const environment[] = { search, "DEBIAN_FRONTEND=noninteractive", "LANG=C", "LC_ALL=C",
+                                  codling_test_environment, NULL };
+#else
     char *const environment[] = { search, "DEBIAN_FRONTEND=noninteractive", "LANG=C", "LC_ALL=C", NULL };
+#endif
 
     int pipe_ends[2];
     if (pipe(pipe_ends) != 0) {
@@ -292,7 +300,7 @@ static int run_collect_within(const char *root, const char *program, const char 
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, output_file >= 0 ? output_file : pipe_ends[1], STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDERR_FILENO);
     posix_spawn_file_actions_addclose(&actions, pipe_ends[0]);
     posix_spawn_file_actions_addclose(&actions, pipe_ends[1]);
@@ -378,6 +386,15 @@ static int run_collect_within(const char *root, const char *program, const char 
         return stopped_status;
     }
     return WIFEXITED(raw) ? WEXITSTATUS(raw) : 128 + WTERMSIG(raw);
+}
+
+// Runs a program from the jailbreak with its output and errors together.
+// Returns its exit status, or -1 when it did not start. *output holds what
+// it printed, at most output_limit bytes, or why it did not start; the
+// caller frees it. A time_limit stops it as run_within says.
+static int run_collect_within(const char *root, const char *program, const char *const *arguments,
+                              int time_limit, char **output, size_t *length) {
+    return run_within(root, program, arguments, time_limit, -1, output, length);
 }
 
 static int run_collect(const char *root, const char *program, const char *const *arguments, char **output,
@@ -1049,6 +1066,42 @@ static size_t readable_index(const char *text, size_t length, char *out, size_t 
 // The largest index the helper reads, as Codling's own limit.
 enum { index_limit = 512 << 20 };
 
+// Writes data[0..length) as the file name in the lists directory, in place
+// of what is there, through a new file renamed over it, with the owner and
+// mode in like. Returns 0 when it did.
+static int write_list(int directory, const char *name, const char *data, size_t length, const struct stat *like) {
+    char temporary[NAME_MAX + 1];
+    int written = snprintf(temporary, sizeof temporary, ".%.200s.codling-%ld", name, (long)getpid());
+    int copy = written > 0 && (size_t)written < sizeof temporary
+                   ? openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)
+                   : -1;
+    int saved = copy >= 0;
+    size_t put = 0;
+    while (saved && put < length) {
+        ssize_t part = write(copy, data + put, length - put);
+        if (part < 0 && errno == EINTR) {
+            continue;
+        }
+        if (part <= 0) {
+            saved = 0;
+            break;
+        }
+        put += (size_t)part;
+    }
+    saved = saved && fchown(copy, like->st_uid, like->st_gid) == 0 && fchmod(copy, like->st_mode & 07777) == 0 &&
+            fsync(copy) == 0;
+    if (copy >= 0) {
+        close(copy);
+    }
+    if (saved && renameat(directory, temporary, directory, name) == 0) {
+        return 0;
+    }
+    if (copy >= 0) {
+        unlinkat(directory, temporary, 0);
+    }
+    return -1;
+}
+
 // Leaves the entries apt cannot read out of each uncompressed package index
 // in the lists directory, keeping the file's owner and mode, and adds a line
 // to note for each file it changed. It holds apt's lock on the lists while
@@ -1119,44 +1172,436 @@ static void clean_lists(const char *lists, char *note, size_t note_size) {
             free(kept);
             continue;
         }
-        char temporary[NAME_MAX + 1];
-        int written = snprintf(temporary, sizeof temporary, ".%.200s.codling-%ld", name, (long)getpid());
-        int copy = written > 0 && (size_t)written < sizeof temporary
-                       ? openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)
-                       : -1;
-        int saved = copy >= 0;
-        size_t put = 0;
-        while (saved && put < kept_length) {
-            ssize_t part = write(copy, kept + put, kept_length - put);
-            if (part < 0 && errno == EINTR) {
-                continue;
-            }
-            if (part <= 0) {
-                saved = 0;
-                break;
-            }
-            put += (size_t)part;
-        }
+        int saved = write_list(directory, name, kept, kept_length, &info) == 0;
         free(kept);
-        saved = saved && fchown(copy, info.st_uid, info.st_gid) == 0 && fchmod(copy, info.st_mode & 07777) == 0 &&
-                fsync(copy) == 0;
-        if (copy >= 0) {
-            close(copy);
-        }
-        if (saved && renameat(directory, temporary, directory, name) == 0) {
+        if (saved) {
             size_t used = strlen(note);
             snprintf(note + used, note_size - used,
                      "codling-helper: apt cannot read %zu %s in %s, such as one with no Package field, so they were "
                      "left out of apt's list.\n",
                      dropped, dropped == 1 ? "entry" : "entries", name);
-        } else if (copy >= 0) {
-            unlinkat(directory, temporary, 0);
         }
     }
     if (entries) {
         closedir(entries);
     }
     close(lock);
+    close(directory);
+}
+
+// apt-get update skips a package index when its source's Release file
+// lists only compressed copies of it, such as Packages.bz2 and Packages.gz
+// with no Packages: apt 1.1 and later look an index up in the Release file
+// by its uncompressed name, and otherwise say "Skipping acquire of
+// configured file 'Packages' ... does not seem to provide it". Sileo and
+// Zebra download indexes themselves, so such sources work there, and some
+// repositories made for them never list the uncompressed name. Codling would
+// show their packages, and apt would not know them.
+//
+// So after apt-get update the helper fills in each index apt skipped: it
+// takes a compressed copy's SHA256 hash from the Release file apt kept, has
+// apt-helper download that copy and check it against the hash, checks it
+// again itself, has apt-helper decompress it, leaves out the entries apt
+// cannot read, and writes it where apt would have.
+
+// The name apt gives a path in its lists directory: some characters
+// percent-encoded and every "/" made "_" (URItoFileName in apt, AptNaming in
+// Core). Returns 0 when it fits in out.
+static int apt_list_name(const char *path, char *out, size_t size) {
+    static const char quoted[] = "\\|{}[]<>\"^~_=!@#$%&*";
+    size_t used = 0;
+    out[0] = 0;
+    for (const unsigned char *c = (const unsigned char *)path; *c; c++) {
+        int written;
+        if (*c <= 0x20 || *c >= 0x7f || strchr(quoted, *c)) {
+            written = snprintf(out + used, size - used, "%%%02x", *c);
+        } else {
+            written = snprintf(out + used, size - used, "%c", *c == '/' ? '_' : *c);
+        }
+        if (written < 0 || (size_t)written >= size - used) {
+            return -1;
+        }
+        used += (size_t)written;
+    }
+    return used > 0 ? 0 : -1;
+}
+
+// The compressions apt-helper undoes, in the order apt prefers them.
+static const char *const index_compressions[] = { "xz", "bz2", "lzma", "gz", "zst", "lz4" };
+enum { index_compression_count = sizeof index_compressions / sizeof *index_compressions };
+
+// Finds, in the SHA256 list of a Release or InRelease file, a compressed copy
+// of the index key: the one apt prefers. Sets *compression to its place in
+// index_compressions, hash to its hash in lower case and *size to its size.
+// Returns 0 when there is one.
+static int compressed_index(const char *release, size_t length, const char *key, int *compression,
+                            char hash[65], unsigned long long *size) {
+    size_t key_length = strlen(key);
+    int in_sha256 = 0;
+    int best = index_compression_count;
+    size_t start = 0;
+    while (start < length) {
+        size_t end = start;
+        while (end < length && release[end] != '\n') {
+            end++;
+        }
+        size_t content = end;
+        while (content > start && (release[content - 1] == '\r' || release[content - 1] == ' ' ||
+                                   release[content - 1] == '\t')) {
+            content--;
+        }
+        const char *line = release + start;
+        size_t line_length = content - start;
+        start = end + 1;
+        static const char signature[] = "-----BEGIN PGP SIGNATURE-----";
+        if (line_length >= sizeof signature - 1 && memcmp(line, signature, sizeof signature - 1) == 0) {
+            break;
+        }
+        if (line_length == 0) {
+            continue;
+        }
+        if (line[0] != ' ' && line[0] != '\t') {
+            in_sha256 = line_length >= 7 && strncasecmp(line, "SHA256:", 7) == 0;
+            continue;
+        }
+        if (!in_sha256) {
+            continue;
+        }
+        // " HASH SIZE NAME"
+        size_t i = 0;
+        while (i < line_length && (line[i] == ' ' || line[i] == '\t')) {
+            i++;
+        }
+        size_t hash_start = i;
+        while (i < line_length && isxdigit((unsigned char)line[i])) {
+            i++;
+        }
+        if (i - hash_start != 64 || i >= line_length || (line[i] != ' ' && line[i] != '\t')) {
+            continue;
+        }
+        while (i < line_length && (line[i] == ' ' || line[i] == '\t')) {
+            i++;
+        }
+        unsigned long long value = 0;
+        size_t digits = 0;
+        while (i < line_length && isdigit((unsigned char)line[i]) && digits < 19) {
+            value = value * 10 + (unsigned long long)(line[i] - '0');
+            i++;
+            digits++;
+        }
+        if (digits == 0 || i >= line_length || (line[i] != ' ' && line[i] != '\t')) {
+            continue;
+        }
+        while (i < line_length && (line[i] == ' ' || line[i] == '\t')) {
+            i++;
+        }
+        const char *name = line + i;
+        size_t name_length = line_length - i;
+        if (name_length <= key_length + 1 || memcmp(name, key, key_length) != 0 || name[key_length] != '.') {
+            continue;
+        }
+        for (int c = 0; c < best; c++) {
+            size_t extension_length = strlen(index_compressions[c]);
+            if (name_length == key_length + 1 + extension_length &&
+                memcmp(name + key_length + 1, index_compressions[c], extension_length) == 0) {
+                best = c;
+                for (size_t h = 0; h < 64; h++) {
+                    hash[h] = (char)tolower((unsigned char)line[hash_start + h]);
+                }
+                hash[64] = 0;
+                *size = value;
+                break;
+            }
+        }
+    }
+    if (best == index_compression_count) {
+        return -1;
+    }
+    *compression = best;
+    return 0;
+}
+
+// Reads a whole regular file of at most limit bytes, without following a
+// link. Returns a buffer to free, or NULL.
+static char *read_whole_file(int directory, const char *name, size_t limit, size_t *length, struct stat *info) {
+    int file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (file < 0) {
+        return NULL;
+    }
+    char *data = NULL;
+    if (fstat(file, info) == 0 && S_ISREG(info->st_mode) && (unsigned long long)info->st_size <= limit) {
+        *length = (size_t)info->st_size;
+        data = malloc(*length + 1);
+        size_t got = 0;
+        while (data && got < *length) {
+            ssize_t part = read(file, data + got, *length - got);
+            if (part < 0 && errno == EINTR) {
+                continue;
+            }
+            if (part <= 0) {
+                break;
+            }
+            got += (size_t)part;
+        }
+        if (data && got != *length) {
+            free(data);
+            data = NULL;
+        }
+    }
+    close(file);
+    return data;
+}
+
+// The largest Release or InRelease file the helper reads.
+enum { release_limit = 16 << 20 };
+
+// Adds a line to note.
+static void add_note(char *note, size_t note_size, const char *format, ...) __attribute__((format(printf, 3, 4)));
+static void add_note(char *note, size_t note_size, const char *format, ...) {
+    size_t used = strlen(note);
+    if (used + 1 >= note_size) {
+        return;
+    }
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(note + used, note_size - used, format, arguments);
+    va_end(arguments);
+}
+
+// Gets the compressed copy of one index apt skipped and writes it, as the
+// comment above fill_lists says. name: the index's file in lists; key: its
+// name in the Release file; uri: its address, uncompressed.
+static void fill_list(const char *root, const char *lists, int directory, const char *name, const char *key,
+                      const char *uri, char *note, size_t note_size) {
+    char suffix[NAME_MAX + 1];
+    size_t name_length = strlen(name);
+    if (apt_list_name(key, suffix, sizeof suffix) != 0 || strlen(suffix) >= name_length ||
+        strcmp(name + name_length - strlen(suffix), suffix) != 0) {
+        return;
+    }
+    // The source's Release file, as apt kept it beside the index.
+    size_t prefix = name_length - strlen(suffix);
+    char release_name[NAME_MAX + 1];
+    char *release = NULL;
+    size_t release_length = 0;
+    struct stat release_info;
+    static const char *const release_files[] = { "InRelease", "Release" };
+    for (size_t i = 0; i < 2 && !release; i++) {
+        int written = snprintf(release_name, sizeof release_name, "%.*s%s", (int)prefix, name, release_files[i]);
+        if (written > 0 && (size_t)written < sizeof release_name) {
+            release = read_whole_file(directory, release_name, release_limit, &release_length, &release_info);
+        }
+    }
+    if (!release) {
+        return;
+    }
+    int compression;
+    char hash[65];
+    unsigned long long size;
+    int found = compressed_index(release, release_length, key, &compression, hash, &size);
+    free(release);
+    if (found != 0) {
+        return;
+    }
+    const char *extension = index_compressions[compression];
+    const char *problem = NULL;
+
+    char helper[PATH_MAX];
+    snprintf(helper, sizeof helper, "%s/usr/libexec/apt/apt-helper", root);
+    const char *helper_path = "/usr/libexec/apt/apt-helper";
+    if (access(helper, X_OK) != 0) {
+        helper_path = "/usr/lib/apt/apt-helper";
+    }
+    char work[PATH_MAX];
+    char compressed[PATH_MAX], compressed_seen[PATH_MAX];
+    char download[PATH_MAX * 2], expected[80];
+    int made = snprintf(work, sizeof work, "%s/partial/codling-XXXXXX", lists) < (int)sizeof work &&
+               mkdtemp(work) != NULL;
+    int work_directory = made ? open(work, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (work_directory < 0 ||
+        snprintf(compressed, sizeof compressed, "%s/index.%s", work, extension) >= (int)sizeof compressed ||
+        codling_tool_path(root, compressed, compressed_seen, sizeof compressed_seen) != 0 ||
+        snprintf(download, sizeof download, "%s.%s", uri, extension) >= (int)sizeof download) {
+        problem = "it had nowhere to put it";
+    }
+
+    // apt-helper downloads it as apt would, and checks it against the hash.
+    if (!problem) {
+        snprintf(expected, sizeof expected, "SHA256:%s", hash);
+        const char *const fetch[] = { "apt-helper", "-o", "Acquire::http::Timeout=" apt_timeout,
+                                      "-o", "Acquire::https::Timeout=" apt_timeout, "download-file",
+                                      download, compressed_seen, expected, NULL };
+        char *output = NULL;
+        size_t output_length = 0;
+        if (run_collect_within(root, helper_path, fetch, update_time_limit, &output, &output_length) != 0) {
+            problem = "the download failed or did not match the hash in the Release file";
+        }
+        free(output);
+    }
+    // And the helper checks it again, as it reads it.
+    char *data = NULL;
+    size_t length = 0;
+    struct stat info;
+    if (!problem) {
+        char compressed_name[NAME_MAX + 1];
+        snprintf(compressed_name, sizeof compressed_name, "index.%s", extension);
+        data = read_whole_file(work_directory, compressed_name, index_limit, &length, &info);
+        char got[65] = "";
+        if (data) {
+            codling_sha256 sum;
+            codling_sha256_init(&sum);
+            codling_sha256_update(&sum, data, length);
+            codling_sha256_hex(&sum, got);
+        }
+        if (!data || (unsigned long long)length != size || strcmp(got, hash) != 0) {
+            problem = "the download did not match the hash in the Release file";
+        }
+        free(data);
+        data = NULL;
+    }
+    // apt-helper decompresses it as apt would.
+    if (!problem) {
+        int index = openat(work_directory, "index", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        const char *const decompress[] = { "apt-helper", "cat-file", compressed_seen, NULL };
+        char *output = NULL;
+        size_t output_length = 0;
+        if (index < 0 ||
+            run_within(root, helper_path, decompress, update_time_limit, index, &output, &output_length) != 0) {
+            problem = "it could not be decompressed";
+        }
+        free(output);
+        if (index >= 0) {
+            close(index);
+        }
+        if (!problem) {
+            data = read_whole_file(work_directory, "index", index_limit, &length, &info);
+            if (!data || length == 0) {
+                problem = "it could not be decompressed";
+            }
+        }
+    }
+    char *kept = NULL;
+    size_t kept_length = 0;
+    size_t dropped = 0;
+    if (!problem) {
+        kept = malloc(length + 2);
+        if (!kept) {
+            problem = "it had no memory for it";
+        } else {
+            dropped = readable_index(data, length, kept, &kept_length);
+        }
+    }
+    free(data);
+    if (work_directory >= 0) {
+        char compressed_name[NAME_MAX + 1];
+        snprintf(compressed_name, sizeof compressed_name, "index.%s", extension);
+        unlinkat(work_directory, compressed_name, 0);
+        unlinkat(work_directory, "index", 0);
+        close(work_directory);
+    }
+    if (made) {
+        rmdir(work);
+    }
+
+    // apt's lock on the lists, while the helper writes, and only where apt
+    // still has nothing.
+    if (!problem) {
+        int lock = openat(directory, "lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0640);
+        struct flock region = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+        struct stat there;
+        if (lock < 0 || fcntl(lock, F_SETLK, &region) != 0) {
+            problem = "another program was changing apt's lists";
+        } else if (fstatat(directory, name, &there, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+            // apt has one by now.
+        } else if (write_list(directory, name, kept, kept_length, &release_info) != 0) {
+            problem = "it could not write apt's list";
+        } else if (dropped > 0) {
+            add_note(note, note_size,
+                     "codling-helper: apt skipped %s, as its source's Release file lists only compressed copies of "
+                     "it, so Codling gave apt %s.%s, checked against the Release file's SHA256 hash, leaving out %zu "
+                     "%s apt cannot read.\n",
+                     name, key, extension, dropped, dropped == 1 ? "entry" : "entries");
+        } else {
+            add_note(note, note_size,
+                     "codling-helper: apt skipped %s, as its source's Release file lists only compressed copies of "
+                     "it, so Codling gave apt %s.%s, checked against the Release file's SHA256 hash.\n",
+                     name, key, extension);
+        }
+        if (lock >= 0) {
+            close(lock);
+        }
+    }
+    free(kept);
+    if (problem) {
+        add_note(note, note_size,
+                 "codling-helper: apt skipped %s, as its source's Release file lists only compressed copies of it, "
+                 "and Codling could not give apt %s.%s: %s.\n",
+                 name, key, extension, problem);
+    }
+}
+
+// Fills in, after apt-get update, each package index apt skipped because its
+// Release file lists only compressed copies of it (see above), and adds a
+// line to note for each.
+static void fill_lists(const char *root, const char *lists, char *note, size_t note_size) {
+    int directory = open(lists, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) {
+        return;
+    }
+    // Every package index the sources name, found or not.
+    const char *const targets[] = { "apt-get", "indextargets", "--no-release-info", "--format",
+                                    "$(CREATED_BY)\t$(METAKEY)\t$(URI)\t$(FILENAME)", NULL };
+    char *output = NULL;
+    size_t length = 0;
+    int status = run_collect_within(root, "/usr/bin/apt-get", targets, update_time_limit, &output, &length);
+    static const char lists_tail[] = "/var/lib/apt/lists/";
+    size_t start = 0;
+    while (status == 0 && output && start < length) {
+        size_t end = start;
+        while (end < length && output[end] != '\n') {
+            end++;
+        }
+        char line[3 * PATH_MAX];
+        size_t line_length = end - start;
+        if (line_length < sizeof line) {
+            memcpy(line, output + start, line_length);
+            line[line_length] = 0;
+        } else {
+            line[0] = 0;
+        }
+        start = end + 1;
+        char *fields[4];
+        char *cursor = line;
+        int count = 0;
+        for (; count < 4 && cursor; count++) {
+            fields[count] = cursor;
+            char *tab = strchr(cursor, '\t');
+            if (tab) {
+                *tab = 0;
+            }
+            cursor = tab ? tab + 1 : NULL;
+        }
+        if (count != 4 || cursor || strcmp(fields[0], "Packages") != 0) {
+            continue;
+        }
+        const char *filename = fields[3];
+        const char *name = strrchr(filename, '/');
+        if (!name || !name[1] || name[1] == '.') {
+            continue;
+        }
+        name++;
+        size_t directory_length = (size_t)(name - filename);
+        if (directory_length < sizeof lists_tail - 1 ||
+            memcmp(name - (sizeof lists_tail - 1), lists_tail, sizeof lists_tail - 1) != 0) {
+            continue;
+        }
+        struct stat there;
+        if (fstatat(directory, name, &there, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+            continue;
+        }
+        fill_list(root, lists, directory, name, fields[1], fields[2], note, note_size);
+    }
+    free(output);
     close(directory);
 }
 
@@ -1170,9 +1615,10 @@ static int update_lists(void) {
     size_t length = 0;
     int status = run_collect_within(root, "/usr/bin/apt-get", apt, update_time_limit, &output, &length);
     char lists[PATH_MAX];
-    char note[4096] = "";
+    char note[8192] = "";
     if (snprintf(lists, sizeof lists, "%s/var/lib/apt/lists", root) < (int)sizeof lists) {
         clean_lists(lists, note, sizeof note);
+        fill_lists(root, lists, note, sizeof note);
     }
     size_t note_length = strlen(note);
     if (output && note_length > 0) {
