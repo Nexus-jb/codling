@@ -21,7 +21,7 @@ jobs:
             echo "=== $who"
             mkdir -p "$who"
             curl -sS -L -o "$who/Release" -w "Release %{http_code} %{size_download}\n" "${args[@]}" "$base/Release" || true
-            grep -E "^(Origin|Label|Date|Architectures):" "$who/Release" || head -5 "$who/Release"
+            cat -A "$who/Release"
             grep -E " Packages" "$who/Release" | sort -u || true
             for f in Packages Packages.bz2 Packages.xz Packages.gz; do
               curl -sS -L -o "$who/$f" -w "$f %{http_code} %{size_download} %{content_type}\n" "${args[@]}" "$base/$f" || true
@@ -44,7 +44,11 @@ jobs:
           touch $root/var/lib/dpkg/status
           echo "deb [trusted=yes] https://cydia.ichitaso.com/ ./" > $root/etc/apt/sources.list
           opts=(-o Dir=$root -o Dir::State::status=$root/var/lib/dpkg/status -o APT::Architecture=iphoneos-arm64 -o APT::Architectures::=iphoneos-arm64 -o Acquire::AllowInsecureRepositories=true -o Acquire::Languages=none)
+          apt-get --version | head -1
           apt-get "${opts[@]}" update 2>&1 | head -40 || true
+          echo "--- the same with debug output"
+          rm -f $root/var/lib/apt/lists/*Release*
+          apt-get "${opts[@]}" -o Debug::Acquire::Transaction=true -o Debug::pkgAcquire::Auth=true update 2>&1 | grep -v "^Answer\|^ " | head -60 || true
           ls -la $root/var/lib/apt/lists/
           apt-cache "${opts[@]}" policy com.ichitaso.powerselector11 || true
           apt-cache "${opts[@]}" pkgnames | grep -i power || true
