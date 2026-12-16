@@ -100,6 +100,7 @@ The release candidates are tested on these devices:
 | iPhone XS Max         | A12  | 18.1.1        | RootHide              |
 | iPhone 14 Pro Max     | A16  | 16.3.1        | Dopamine (rootless)   |
 | iPad (8th generation) | A12  | iPadOS 17.5.1 | Dopamine 3 (rootless) |
+| iPhone 11 Pro Max     | A13  | 26.0          | Dopamine 3 (rootless) |
 
 Devices with an Apple A12 chip or newer: iPhone XS, iPhone XR and later,
 and the iPads with an A12 chip or newer. The package refuses to install on
