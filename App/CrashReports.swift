@@ -245,7 +245,8 @@ struct InstallResultsCard: View {
 
 /// Burrow's crash log on the Burrow screen: each crash with its suspect and
 /// the other tweaks that were loaded, and Send to Developer for a crash that
-/// came back, where the suspect's source takes reports.
+/// came back, where the suspect's source takes reports. A crash with no
+/// suspect shows the tweaks that were loaded, and goes to no one.
 struct CrashLogCard: View {
     /// The Burrow screen's, which shows the alert when clearing fails.
     static let origin = "burrow"
@@ -256,7 +257,7 @@ struct CrashLogCard: View {
     @State private var reviewing: BurrowState.Crash?
 
     var body: some View {
-        let crashes = state.crashLog
+        let crashes = state.allCrashes
         if !crashes.isEmpty {
             CollapsibleCard(title: "Crash Log", symbol: "exclamationmark.triangle", color: .orange,
                             count: crashes.count, expanded: $expanded) {
@@ -297,7 +298,7 @@ struct CrashLogCard: View {
                     .accentColor(Palette.text)
             }
             if expanded {
-                CardFooter(text: "Each crash names the tweak it happened in, as a suspect. That is where it crashed, not proof of what caused it: tweaks change the same code, and one can crash in code another changed. Send to Developer appears only for a crash that came back \(BurrowState.reportableRepeats) times, and a report goes only when you send it, through a source that takes crash reports.")
+                CardFooter(text: "Each crash names the tweak it happened in, as a suspect. That is where it crashed, not proof of what caused it: tweaks change the same code, and one can crash in code another changed. A crash with no suspect happened outside every tweak's code; it lists the tweaks that were loaded, and no report of it is sent. Send to Developer appears only for a crash that came back \(BurrowState.reportableRepeats) times, and a report goes only when you send it, through a source that takes crash reports.")
             }
         }
     }
@@ -309,7 +310,7 @@ struct CrashLogCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(suspect(crash))
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(.orange)
+                .foregroundColor(crash.hasSuspect ? .orange : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let date = crash.date {
                 Text(date, style: .relative)
@@ -328,29 +329,32 @@ struct CrashLogCard: View {
             }
             let others = state.otherTweaks(loadingInto: crash)
             if !others.isEmpty {
-                Text("Also loaded: " + others.joined(separator: ", "))
+                Text((crash.hasSuspect ? "Also loaded: " : "Loaded: ") + others.joined(separator: ", "))
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .lineLimit(growing: 3)
             }
-            HStack(spacing: 20) {
-                if reports.sent.contains(crash.id) {
-                    Label("Sent to the developer", systemImage: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                } else if let recipients = reports.recipients[crash.id], !recipients.isEmpty {
-                    Button("Send to Developer") { reviewing = crash }
-                }
-                if let report = reports.report(for: crash, loader: state.loader) {
-                    Button {
-                        share(report)
-                    } label: {
-                        Label("Share", systemImage: "square.and.arrow.up")
+            // A crash with no suspect goes to no developer.
+            if crash.hasSuspect {
+                HStack(spacing: 20) {
+                    if reports.sent.contains(crash.id) {
+                        Label("Sent to the developer", systemImage: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                    } else if let recipients = reports.recipients[crash.id], !recipients.isEmpty {
+                        Button("Send to Developer") { reviewing = crash }
                     }
-                    .accessibilityLabel("Share the report of this crash")
+                    if let report = reports.report(for: crash, loader: state.loader) {
+                        Button {
+                            share(report)
+                        } label: {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share the report of this crash")
+                    }
                 }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
             }
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.borderless)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -379,6 +383,7 @@ struct CrashLogCard: View {
     /// The suspect, and how many crashes here point to it. A hang is not a
     /// crash, so its row counts reports.
     private func suspect(_ crash: BurrowState.Crash) -> String {
+        guard crash.hasSuspect else { return "No tweak suspected" }
         let name = crash.package?.name ?? crash.tweak ?? "a tweak"
         let times = state.repeats(of: crash)
         return "Suspected: \(name)" + (times > 1 ? " · \(times) \(crash.isHang ? "reports" : "crashes") point to it" : "")

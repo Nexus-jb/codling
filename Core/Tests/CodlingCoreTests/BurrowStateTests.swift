@@ -153,6 +153,41 @@ final class BurrowStateTests: XCTestCase {
         XCTAssertEqual(state.crashLog[0].processKey, "com.apple.springboard")
     }
 
+    func testCrashesWithoutSuspect() throws {
+        func crash(_ incident: Int, tweak: String?, date: String?) -> String {
+            let suspect = tweak.map { #""\#($0)""# } ?? "null"
+            let when = date.map { #""\#($0)""# } ?? "null"
+            return #"{"bundleIdentifier":"com.example.app","date":\#(when),"device":null,"exception":null,"frames":[],"incident":"\#(incident)","packages":{},"process":"Example","reason":"EXC_CRASH (SIGABRT) in UIKitCore","system":null,"tweak":\#(suspect),"tweaks":["Bar","Foo"]}"#
+        }
+        let suspected = [crash(1, tweak: "Foo", date: "2026-12-16T08:40:00Z"),
+                         crash(2, tweak: "Foo", date: "2026-12-16T08:30:00Z")]
+        let unsuspected = [crash(3, tweak: nil, date: "2026-12-16T08:45:00Z"),
+                           crash(4, tweak: nil, date: "2026-12-16T08:35:00Z"),
+                           crash(5, tweak: nil, date: nil)]
+        let json = sample.replacingOccurrences(
+            of: #""wentBack":null}"#,
+            with: #""wentBack":null,"crashes":[\#(suspected.joined(separator: ","))],"crashesWithoutSuspect":[\#(unsuspected.joined(separator: ","))]}"#)
+        let state = try BurrowState.decode(Data(json.utf8))
+        // Newest first, with and without a suspect together; no date last.
+        XCTAssertEqual(state.allCrashes.map(\.id), ["3", "1", "4", "2", "5"])
+        XCTAssertEqual(state.allCrashes.map(\.hasSuspect), [false, true, false, true, false])
+        // Only crashes with a suspect may be reported, and they count no
+        // crash without one.
+        XCTAssertEqual(state.crashLog.map(\.id), ["1", "2"])
+        XCTAssertEqual(state.reportableCrashes.map(\.id), [])
+        let unblamed = state.allCrashes[0]
+        XCTAssertEqual(state.repeats(of: unblamed), 0)
+        XCTAssertNil(unblamed.package)
+        XCTAssertNil(Reports.CrashReport(crash: unblamed, id: "x", architecture: "iphoneos-arm64",
+                                         device: Reports.Device(model: "iPhone15,3", system: "16.3.1", build: nil,
+                                                                jailbreak: "rootless", loader: "burrow", client: "Codling")))
+        // Every tweak that was loaded, none left out as a suspect.
+        XCTAssertEqual(unblamed.otherTweaks, ["Bar", "Foo"])
+        XCTAssertTrue(state.otherTweaks(loadingInto: unblamed).contains("Bar"))
+        // An older Burrow gives none.
+        XCTAssertEqual(try BurrowState.decode(Data(sample.utf8)).allCrashes, [])
+    }
+
     func testOtherTweaksLoadedInACrashedProcess() throws {
         let state = try BurrowState.decode(Data(sample.utf8))
         func crash(_ bundle: String?, _ process: String, suspect: String?, inReport: [String]) throws -> BurrowState.Crash {
