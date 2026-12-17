@@ -32,9 +32,26 @@ public struct BurrowState: Decodable, Equatable {
     /// The newest crashes with a suspect, newest first. Older Burrow builds
     /// do not give them.
     public var crashes: [Crash]?
+    /// The newest crashes with no suspect, newest first: no tweak's code was
+    /// to blame. Only to show; they go to no developer. Older Burrow builds
+    /// do not give them.
+    public var crashesWithoutSuspect: [Crash]?
 
     /// The crash log, empty when Burrow does not give it.
     public var crashLog: [Crash] { crashes ?? [] }
+
+    /// Every crash Burrow gives, with a suspect or not, newest first. A
+    /// crash with no date comes after those with one.
+    public var allCrashes: [Crash] {
+        let unsuspected = (crashesWithoutSuspect ?? []).filter { !$0.hasSuspect }
+        let known = Set(crashLog.map(\.id))
+        let list = crashLog + unsuspected.filter { !known.contains($0.id) }
+        return list.enumerated().sorted { first, second in
+            let a = first.element.date ?? .distantPast
+            let b = second.element.date ?? .distantPast
+            return a != b ? a > b : first.offset < second.offset
+        }.map(\.element)
+    }
 
     /// A crash from Burrow's crash log, as `burrowctl json` gives it.
     public struct Crash: Decodable, Equatable, Identifiable {
@@ -93,6 +110,10 @@ public struct BurrowState: Decodable, Equatable {
 
         /// The package that installed the suspect.
         public var package: Package? { tweak.flatMap { packages[$0] } }
+
+        /// Whether a tweak is suspected. A crash with none happened outside
+        /// every tweak's code.
+        public var hasSuspect: Bool { tweak != nil }
 
         /// The watchdog killed the process for not responding: a hang, not
         /// a crash. Burrow's reason says so, and its Safe Mode turns the
