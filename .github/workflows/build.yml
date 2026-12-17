@@ -21,7 +21,7 @@ jobs:
     # it builds xcodegen, ldid, dpkg and their dependencies from source,
     # which took longer than 20 minutes. The arm64 image installs them in
     # seconds and builds the same iOS binaries.
-    runs-on: macos-26
+    runs-on: xcode-27
     permissions:
       contents: read
       id-token: write
@@ -34,13 +34,13 @@ jobs:
       - name: Install tools
         run: brew install xcodegen ldid dpkg
 
-      - name: Use Xcode 26
-        # Built with the iOS 26 SDK, the app takes the Liquid Glass look on
-        # iOS 26 and keeps its usual look on earlier iOS.
+      - name: Use Xcode 27
+        # Every build uses the newest SDK, iOS 27, on the Xcode 27 image. The
+        # app keeps its usual look on iOS before 26.
         run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -iv beta | sort -V | tail -n 1)
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -iv beta | sort -V | tail -n 1)
           if [ -z "$xcode" ]; then
-            echo "Xcode 26 is not installed on this runner. Installed:" >&2
+            echo "Xcode 27 is not installed on this runner. Installed:" >&2
             ls -d /Applications/Xcode*.app >&2
             exit 1
           fi
